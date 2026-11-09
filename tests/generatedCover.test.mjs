@@ -18,20 +18,20 @@ test('imports the generated file and saves the cover with the latest article as 
   const calls = [];
   const invoke = async (command, args) => {
     calls.push([command, args]);
-    if (command === 'content_import_media') return cover;
+    if (command === 'content_import_generated_image') return cover;
     if (command === 'content_load') return { articles: [article] };
     if (command === 'content_save_article') return { backup_warning: 'backup failed' };
     throw new Error(command);
   };
   assert.equal(await saveGeneratedCover(target, '/tmp/image.png', invoke), 'backup failed');
-  assert.deepEqual(calls.map(call => call[0]), ['content_import_media', 'content_load', 'content_save_article']);
+  assert.deepEqual(calls.map(call => call[0]), ['content_import_generated_image', 'content_load', 'content_save_article']);
   assert.deepEqual(calls[2][1], { root: '/work', item: { ...article, cover }, expected: article });
 });
 
 test('does not replace a cover changed locally or in the database', async () => {
   let saved = false;
   const invoke = async command => {
-    if (command === 'content_import_media') return cover;
+    if (command === 'content_import_generated_image') return cover;
     if (command === 'content_load') return { articles: [{ ...article, cover }] };
     saved = true;
   };
@@ -43,7 +43,7 @@ test('does not replace a cover changed locally or in the database', async () => 
 test('reports invalid files and save conflicts without claiming success', async () => {
   await assert.rejects(saveGeneratedCover(target, '/tmp/video.mp4', async () => ({ ...cover, kind: 'video' })), /不是图片/);
   await assert.rejects(saveGeneratedCover(target, '/tmp/image.png', async command => {
-    if (command === 'content_import_media') return cover;
+    if (command === 'content_import_generated_image') return cover;
     if (command === 'content_load') return { articles: [article] };
     throw new Error('文章已被修改');
   }), /文章已被修改/);

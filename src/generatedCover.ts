@@ -23,7 +23,7 @@ type Invoke = <T>(command: string, args: Record<string, unknown>) => Promise<T>;
 
 export async function saveGeneratedCover(target: CoverTarget, path: string, invoke: Invoke): Promise<string | null> {
   if (!target.canApply()) throw new Error('封面已被修改，请检查后重新生成。');
-  const media = await invoke<Article['cover']>('content_import_media', { root: target.root, path });
+  const media = await invoke<Article['cover']>('content_import_generated_image', { root: target.root, path });
   if (!media || media.kind !== 'image') throw new Error('生成的文件不是图片，请重试。');
   const data = await invoke<{ articles: Article[] }>('content_load', { root: target.root });
   const article = data.articles.find(item => item.id === target.id);

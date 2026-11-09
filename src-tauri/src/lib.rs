@@ -907,6 +907,7 @@ pub fn run() {
             content::publication_save,
             content::publication_delete,
             content::content_delete,
+            image_generation::content_import_generated_image,
             content::content_import_media
         ])
         .run(tauri::generate_context!())

@@ -3,10 +3,11 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    io::Read,
+    io::{Cursor, Read},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use tauri::Manager;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -168,38 +169,142 @@ pub fn generate(workspace: &str, prompt: &str) -> Result<crate::content::MediaFi
         .ok_or("无法找到 Codex 配置目录")?;
     let provider = read_provider(&home)?;
     let bytes = request_image(&provider, prompt)?;
+    save_compressed(&root, &bytes).map(|(media, _)| media)
+}
+
+// Decode before creating the destination so an invalid image never leaves a partial original.
+fn compress(bytes: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
+    use image::{ImageEncoder, ImageReader, Limits};
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| "无法识别生成的图片格式")?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|_| "无法读取生成的图片")?;
+    let mut output = Vec::new();
+    if image.color().has_alpha() && image.to_rgba8().pixels().any(|p| p.0[3] != 255) {
+        let rgba = image.to_rgba8();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut output)
+            .write_image(
+                rgba.as_raw(),
+                rgba.width(),
+                rgba.height(),
+                image::ExtendedColorType::Rgba8,
+            )
+            .map_err(|_| "压缩生成的图片失败")?;
+        Ok((output, "webp"))
+    } else {
+        let rgb = image.to_rgb8();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, 82)
+            .encode_image(&rgb)
+            .map_err(|_| "压缩生成的图片失败")?;
+        Ok((output, "jpg"))
+    }
+}
+
+fn save_compressed(
+    root: &Path,
+    bytes: &[u8],
+) -> Result<(crate::content::MediaFile, PathBuf), String> {
+    let (compressed, ext) = compress(bytes)?;
     let directory = root.join("seabird-media");
     std::fs::create_dir_all(&directory).map_err(|_| "无法创建素材目录")?;
     let directory = directory.canonicalize().map_err(|_| "无法打开素材目录")?;
-    if directory.parent() != Some(root.as_path()) {
+    if directory.parent() != Some(root) {
         return Err("素材目录不能指向工作目录之外".into());
     }
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let target = directory.join(format!("{timestamp}.png"));
+    let target = directory.join(format!("{timestamp}.{ext}"));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&target)
         .map_err(|_| "无法保存生成的图片")?;
     use std::io::Write;
-    if file.write_all(&bytes).is_err() {
+    if file.write_all(&compressed).is_err() {
         drop(file);
         let _ = std::fs::remove_file(&target);
         return Err("无法保存生成的图片".into());
     }
-    Ok(crate::content::MediaFile {
-        path: target.to_string_lossy().into_owned(),
-        name: "生成的图片.png".into(),
-        kind: "image".into(),
+    Ok((
+        crate::content::MediaFile {
+            path: target.to_string_lossy().into_owned(),
+            name: format!("生成的图片.{ext}"),
+            kind: "image".into(),
+        },
+        directory,
+    ))
+}
+
+#[tauri::command]
+pub async fn content_import_generated_image(
+    app: tauri::AppHandle,
+    root: String,
+    path: String,
+) -> Result<crate::content::MediaFile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = crate::workspace::root(&root)?;
+        let file = std::fs::File::open(&path).map_err(|_| "无法读取生成的图片")?;
+        const MAX_IMAGE: u64 = 45 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        file.take(MAX_IMAGE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "无法读取生成的图片")?;
+        if bytes.len() as u64 > MAX_IMAGE {
+            return Err("生成的图片过大".into());
+        }
+        let (media, dir) = save_compressed(&root, &bytes)?;
+        app.asset_protocol_scope()
+            .allow_directory(&dir, false)
+            .map_err(|e| e.to_string())?;
+        Ok(media)
     })
+    .await
+    .map_err(|e| format!("导入生成的图片失败：{e}"))?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compresses_generated_images_and_preserves_transparency() {
+        use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
+        let image = RgbImage::from_fn(512, 512, |x, y| {
+            Rgb([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8])
+        });
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(image)
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        let (jpeg, ext) = compress(png.get_ref()).unwrap();
+        assert_eq!(ext, "jpg");
+        assert!(jpeg.len() < png.get_ref().len());
+        assert_eq!(image::load_from_memory(&jpeg).unwrap().width(), 512);
+
+        let image = RgbaImage::from_pixel(10, 10, Rgba([10, 20, 30, 80]));
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(image)
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        let (webp, ext) = compress(png.get_ref()).unwrap();
+        assert_eq!(ext, "webp");
+        assert_eq!(
+            image::load_from_memory(&webp)
+                .unwrap()
+                .to_rgba8()
+                .get_pixel(0, 0)
+                .0[3],
+            80
+        );
+        assert!(compress(b"not an image").is_err());
+    }
+
     #[test]
     fn reads_provider_from_normal_toml_document() {
         let path =
