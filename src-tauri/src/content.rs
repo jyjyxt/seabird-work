@@ -1222,6 +1222,265 @@ pub fn content_load(app: tauri::AppHandle, root: String) -> Result<ContentData, 
     }
     load(&crate::database(&app)?, &root.to_string_lossy())
 }
+#[derive(Clone, Debug, Serialize)]
+struct MediaReference {
+    kind: String,
+    id: i64,
+    title: String,
+    #[serde(skip_serializing)]
+    root: String,
+    same_workspace: bool,
+}
+
+#[derive(Serialize)]
+pub struct StoredMedia {
+    path: String,
+    name: String,
+    kind: String,
+    size: u64,
+    references: Vec<MediaReference>,
+}
+
+fn media_kind(path: &std::path::Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" => Some("image"),
+        "mp4" | "mov" | "m4v" | "webm" => Some("video"),
+        _ => None,
+    }
+}
+
+// Treat a path mentioned in text as a reference even if it is not currently rendered.
+fn text_references(text: &str, path: &str) -> bool {
+    let decoded = percent_encoding::percent_decode_str(text).decode_utf8_lossy();
+    let text = decoded.replace('\\', "/");
+    let normalized = path.replace('\\', "/");
+    if text.contains(&normalized) {
+        return true;
+    }
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| text.contains(&format!("seabird-media/{name}")))
+}
+
+struct MediaOwner {
+    reference: MediaReference,
+    texts: Vec<String>,
+    paths: Vec<String>,
+}
+
+fn media_owners(conn: &Connection) -> Result<Vec<MediaOwner>, String> {
+    let mut owners = Vec::new();
+    let mut articles = conn
+        .prepare("SELECT id, title, body, versions, cover, root FROM content_articles")
+        .map_err(|e| e.to_string())?;
+    let rows = articles
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        let (id, title, body, versions, cover, root) = row.map_err(|e| e.to_string())?;
+        let mut paths = Vec::new();
+        if !cover.is_empty() {
+            let cover: MediaFile = serde_json::from_str(&cover)
+                .map_err(|_| "文章封面数据无法读取，无法安全检查文件引用")?;
+            paths.push(cover.path);
+        }
+        let versions: BTreeMap<String, Version> = serde_json::from_str(&versions)
+            .map_err(|_| "文章版本数据无法读取，无法安全检查文件引用")?;
+        let mut texts = vec![body];
+        for version in versions.into_values() {
+            texts.push(version.title);
+            texts.push(version.body);
+        }
+        owners.push(MediaOwner {
+            reference: MediaReference {
+                kind: "article".into(),
+                id,
+                title,
+                root,
+                same_workspace: false,
+            },
+            texts,
+            paths,
+        });
+    }
+    let mut materials = conn
+        .prepare("SELECT id, title, note, url, image_url, video_url, root FROM content_materials")
+        .map_err(|e| e.to_string())?;
+    let rows = materials
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut positions = HashMap::new();
+    for row in rows {
+        let (id, title, note, url, image_url, video_url, root) = row.map_err(|e| e.to_string())?;
+        positions.insert(id, owners.len());
+        owners.push(MediaOwner {
+            reference: MediaReference {
+                kind: "material".into(),
+                id,
+                title,
+                root,
+                same_workspace: false,
+            },
+            texts: vec![note, url, image_url, video_url],
+            paths: Vec::new(),
+        });
+    }
+    let mut media = conn
+        .prepare("SELECT material_id, path FROM content_material_media")
+        .map_err(|e| e.to_string())?;
+    let rows = media
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        let (id, path) = row.map_err(|e| e.to_string())?;
+        if let Some(&position) = positions.get(&id) {
+            owners[position].paths.push(path);
+        }
+    }
+    Ok(owners)
+}
+
+fn media_references(owners: &[MediaOwner], path: &str) -> Vec<MediaReference> {
+    owners
+        .iter()
+        .filter(|owner| {
+            owner.paths.iter().any(|value| value == path)
+                || owner.texts.iter().any(|text| text_references(text, path))
+        })
+        .map(|owner| owner.reference.clone())
+        .collect()
+}
+
+fn media_directory(root: &std::path::Path) -> Result<Option<std::path::PathBuf>, String> {
+    let dir = root.join("seabird-media");
+    if !dir.exists() {
+        return Ok(None);
+    }
+    let actual = dir.canonicalize().map_err(|_| "无法打开素材目录")?;
+    if actual.parent() != Some(root) {
+        return Err("素材目录不能指向工作目录之外".into());
+    }
+    Ok(Some(actual))
+}
+
+fn list_stored_media(
+    conn: &Connection,
+    root: &std::path::Path,
+) -> Result<Vec<StoredMedia>, String> {
+    let Some(dir) = media_directory(root)? else {
+        return Ok(Vec::new());
+    };
+    let owners = media_owners(conn)?;
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&dir).map_err(|_| "无法读取素材目录")? {
+        let entry = entry.map_err(|_| "无法读取素材目录")?;
+        let path = entry.path();
+        let Some(kind) = media_kind(&path) else {
+            continue;
+        };
+        let metadata = std::fs::symlink_metadata(&path).map_err(|_| "无法读取文件信息")?;
+        if !metadata.file_type().is_file() {
+            continue;
+        }
+        let path = path.to_string_lossy().into_owned();
+        let mut references = media_references(&owners, &path);
+        for reference in &mut references {
+            reference.same_workspace = std::path::Path::new(&reference.root) == root;
+        }
+        files.push(StoredMedia {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            references,
+            path,
+            kind: kind.into(),
+            size: metadata.len(),
+        });
+    }
+    files.sort_by(|a, b| b.name.cmp(&a.name));
+    Ok(files)
+}
+
+fn delete_unreferenced_media(
+    conn: &mut Connection,
+    root: &std::path::Path,
+    path: &str,
+) -> Result<(), String> {
+    let dir = media_directory(root)?.ok_or("素材目录不存在")?;
+    let path = std::path::Path::new(path);
+    if path.parent() != Some(dir.as_path()) || media_kind(path).is_none() {
+        return Err("只能删除素材目录中的图片或视频".into());
+    }
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| "文件不存在或无法读取")?;
+    if !metadata.file_type().is_file() {
+        return Err("只能删除普通文件".into());
+    }
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    if !media_references(&media_owners(&tx)?, &path.to_string_lossy()).is_empty() {
+        return Err("该文件已被文章或素材使用，请先移除关联".into());
+    }
+    std::fs::remove_file(path).map_err(|e| format!("删除文件失败：{e}"))?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn content_media_list(
+    app: tauri::AppHandle,
+    root: String,
+) -> Result<Vec<StoredMedia>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = crate::workspace::root(&root)?;
+        let conn = crate::database(&app)?;
+        init(&conn)?;
+        if let Some(dir) = media_directory(&root)? {
+            app.asset_protocol_scope()
+                .allow_directory(&dir, false)
+                .map_err(|e| e.to_string())?;
+        }
+        list_stored_media(&conn, &root)
+    })
+    .await
+    .map_err(|e| format!("读取文件失败：{e}"))?
+}
+
+#[tauri::command]
+pub async fn content_media_delete(
+    app: tauri::AppHandle,
+    root: String,
+    path: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = crate::workspace::root(&root)?;
+        let mut conn = crate::database(&app)?;
+        init(&conn)?;
+        delete_unreferenced_media(&mut conn, &root, &path)
+    })
+    .await
+    .map_err(|e| format!("删除文件失败：{e}"))?
+}
+
 #[tauri::command]
 pub fn content_save_material(
     app: tauri::AppHandle,
@@ -2057,6 +2316,104 @@ mod tests {
             .is_file());
         std::fs::remove_dir_all(base).unwrap();
     }
+    #[test]
+    fn library_finds_references_and_only_deletes_unreferenced_media() {
+        let base = std::env::temp_dir().join(format!(
+            "seabird-library-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(base.join("seabird-media")).unwrap();
+        let base = base.canonicalize().unwrap();
+        let dir = base.join("seabird-media");
+        let cover = dir.join("封面.png");
+        let body = dir.join("正文 image.jpg");
+        let version = dir.join("版本.mp4");
+        let attached = dir.join("附件.webp");
+        let unused = dir.join("未关联.mov");
+        for path in [&cover, &body, &version, &attached, &unused] {
+            std::fs::write(path, b"media").unwrap();
+        }
+        let mut db = Connection::open_in_memory().unwrap();
+        init(&db).unwrap();
+        let root = base.to_string_lossy();
+        let body_url = tauri::Url::from_file_path(&body).unwrap().to_string();
+        let version_url = tauri::Url::from_file_path(&version).unwrap().to_string();
+        let cover_data = serde_json::to_string(&MediaFile {
+            path: cover.to_string_lossy().into_owned(),
+            name: "cover".into(),
+            kind: "image".into(),
+        })
+        .unwrap();
+        let versions = serde_json::json!({"x":{"title":"版本", "body":version_url}}).to_string();
+        db.execute(
+            "INSERT INTO content_articles(root,title,body,versions,cover) VALUES(?1,?2,?3,?4,?5)",
+            params![root.as_ref(), "测试文章", body_url, versions, cover_data],
+        )
+        .unwrap();
+        // A reference from another workspace also protects the file.
+        db.execute(
+            "INSERT INTO content_materials(root,title) VALUES(?1,?2)",
+            params!["/other-workspace", "跨目录素材"],
+        )
+        .unwrap();
+        let material_id = db.last_insert_rowid();
+        db.execute(
+            "INSERT INTO content_material_media(material_id,path,name,kind) VALUES(?1,?2,?3,?4)",
+            params![
+                material_id,
+                attached.to_string_lossy().as_ref(),
+                "附件",
+                "image"
+            ],
+        )
+        .unwrap();
+        let files = list_stored_media(&db, &base).unwrap();
+        assert_eq!(files.len(), 5);
+        for path in [&cover, &body, &version, &attached] {
+            let file = files
+                .iter()
+                .find(|f| f.path == path.to_string_lossy())
+                .unwrap();
+            assert_eq!(file.references.len(), 1);
+            assert!(delete_unreferenced_media(&mut db, &base, &file.path).is_err());
+            assert!(path.exists());
+        }
+        let file = files
+            .iter()
+            .find(|f| f.path == unused.to_string_lossy())
+            .unwrap();
+        assert!(file.references.is_empty());
+        assert_eq!(file.kind, "video");
+        assert!(delete_unreferenced_media(
+            &mut db,
+            &base,
+            &base.join("outside.png").to_string_lossy()
+        )
+        .is_err());
+        // Check again on deletion after a file gains a reference.
+        db.execute(
+            "UPDATE content_articles SET body=?1",
+            [unused.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        assert!(delete_unreferenced_media(&mut db, &base, &file.path).is_err());
+        db.execute(
+            "UPDATE content_articles SET body=?1",
+            ["![video](./seabird-media/%E6%9C%AA%E5%85%B3%E8%81%94.mov)"],
+        )
+        .unwrap();
+        assert!(delete_unreferenced_media(&mut db, &base, &file.path).is_err());
+        db.execute("UPDATE content_articles SET body=''", [])
+            .unwrap();
+        delete_unreferenced_media(&mut db, &base, &file.path).unwrap();
+        assert!(!unused.exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn imported_media_is_copied_and_original_is_preserved() {
         let base = std::env::temp_dir().join(format!(

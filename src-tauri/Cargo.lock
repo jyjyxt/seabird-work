@@ -3106,6 +3106,7 @@ dependencies = [
  "dirs",
  "image",
  "libc",
+ "percent-encoding",
  "reqwest",
  "rusqlite",
  "serde",

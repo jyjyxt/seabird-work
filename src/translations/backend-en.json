@@ -1,4 +1,13 @@
 {
+  "文章封面数据无法读取，无法安全检查文件引用": "Could not read an article cover; file references cannot be checked safely.",
+  "文章版本数据无法读取，无法安全检查文件引用": "Could not read an article version; file references cannot be checked safely.",
+  "素材目录不存在": "The media folder does not exist.",
+  "只能删除素材目录中的图片或视频": "Only images and videos in the media folder can be deleted.",
+  "文件不存在或无法读取": "The file does not exist or cannot be read.",
+  "只能删除普通文件": "Only regular files can be deleted.",
+  "该文件已被文章或素材使用，请先移除关联": "This file is used by an article or material. Remove the association first.",
+  "无法读取素材目录": "Could not read the media folder.",
+  "无法读取文件信息": "Could not read file information.",
   "exact": {
     "封面已被修改，请检查后重新生成。": "The cover has changed. Check it and generate again.",
     "生成的文件不是图片，请重试。": "The generated file is not an image. Please try again.",

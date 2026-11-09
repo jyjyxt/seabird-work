@@ -909,7 +909,9 @@ pub fn run() {
             content::publication_delete,
             content::content_delete,
             image_generation::content_import_generated_image,
-            content::content_import_media
+            content::content_import_media,
+            content::content_media_list,
+            content::content_media_delete
         ])
         .run(tauri::generate_context!())
         .expect("error while running Seabird");
