@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::{
     io::{Cursor, Read},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tauri::Manager;
 
@@ -13,6 +13,8 @@ use tauri::Manager;
 #[serde(deny_unknown_fields)]
 pub struct ImageRequest {
     pub prompt: String,
+    pub article_id: Option<i64>,
+    pub title: Option<String>,
 }
 
 struct Provider {
@@ -157,7 +159,11 @@ fn request_image(provider: &Provider, prompt: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-pub fn generate(workspace: &str, prompt: &str) -> Result<crate::content::MediaFile, String> {
+pub fn generate(
+    workspace: &str,
+    request: &ImageRequest,
+) -> Result<crate::content::MediaFile, String> {
+    let prompt = &request.prompt;
     let prompt = prompt.trim();
     if prompt.is_empty() || prompt.len() > 50_000 {
         return Err("图片描述不能为空或超过长度限制".into());
@@ -169,7 +175,13 @@ pub fn generate(workspace: &str, prompt: &str) -> Result<crate::content::MediaFi
         .ok_or("无法找到 Codex 配置目录")?;
     let provider = read_provider(&home)?;
     let bytes = request_image(&provider, prompt)?;
-    save_compressed(&root, &bytes).map(|(media, _)| media)
+    let context = crate::media_name::MediaContext {
+        kind: "article".into(),
+        id: request.article_id,
+        title: request.title.clone(),
+    };
+    let context = (request.article_id.is_some() || request.title.is_some()).then_some(&context);
+    save_compressed(&root, &bytes, context).map(|(media, _)| media)
 }
 
 // Decode before creating the destination so an invalid image never leaves a partial original.
@@ -208,6 +220,7 @@ fn compress(bytes: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
 fn save_compressed(
     root: &Path,
     bytes: &[u8],
+    context: Option<&crate::media_name::MediaContext>,
 ) -> Result<(crate::content::MediaFile, PathBuf), String> {
     let (compressed, ext) = compress(bytes)?;
     let directory = root.join("seabird-media");
@@ -216,11 +229,8 @@ fn save_compressed(
     if directory.parent() != Some(root) {
         return Err("素材目录不能指向工作目录之外".into());
     }
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let target = directory.join(format!("{timestamp}.{ext}"));
+    let filename = crate::media_name::filename(context, "生成图片", ext);
+    let target = directory.join(&filename);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -235,7 +245,7 @@ fn save_compressed(
     Ok((
         crate::content::MediaFile {
             path: target.to_string_lossy().into_owned(),
-            name: format!("生成的图片.{ext}"),
+            name: filename,
             kind: "image".into(),
         },
         directory,
@@ -247,6 +257,7 @@ pub async fn content_import_generated_image(
     app: tauri::AppHandle,
     root: String,
     path: String,
+    context: Option<crate::media_name::MediaContext>,
 ) -> Result<crate::content::MediaFile, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = crate::workspace::root(&root)?;
@@ -259,7 +270,7 @@ pub async fn content_import_generated_image(
         if bytes.len() as u64 > MAX_IMAGE {
             return Err("生成的图片过大".into());
         }
-        let (media, dir) = save_compressed(&root, &bytes)?;
+        let (media, dir) = save_compressed(&root, &bytes, context.as_ref())?;
         app.asset_protocol_scope()
             .allow_directory(&dir, false)
             .map_err(|e| e.to_string())?;

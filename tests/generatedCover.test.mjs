@@ -4,7 +4,7 @@ import { generatedCoverPath, hideGeneratedCoverBlock, saveGeneratedCover } from 
 
 const cover = { path: '/work/seabird-media/image.png', name: 'image.png', kind: 'image' };
 const article = { id: 1, title: '标题', body: '正文', tags: '', versions: {}, material_ids: [], cover: null, updated_at: 'now' };
-const target = { root: '/work', id: 1, original: null, canApply: () => true };
+const target = { root: '/work', id: 1, title: '标题', original: null, canApply: () => true };
 
 test('reads and hides the generated image path', () => {
   const output = '完成\n```seabird-cover\n{"path":"/tmp/image.png"}\n```';
@@ -25,6 +25,7 @@ test('imports the generated file and saves the cover with the latest article as 
   };
   assert.equal(await saveGeneratedCover(target, '/tmp/image.png', invoke), 'backup failed');
   assert.deepEqual(calls.map(call => call[0]), ['content_import_generated_image', 'content_load', 'content_save_article']);
+  assert.deepEqual(calls[0][1], { root: '/work', path: '/tmp/image.png', context: { kind: 'article', id: 1, title: '标题' } });
   assert.deepEqual(calls[2][1], { root: '/work', item: { ...article, cover }, expected: article });
 });
 

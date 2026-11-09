@@ -6,6 +6,7 @@ mod cli;
 mod content;
 mod image_generation;
 mod interactive;
+mod media_name;
 mod setup;
 mod workspace;
 

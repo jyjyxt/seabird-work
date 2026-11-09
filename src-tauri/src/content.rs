@@ -1243,7 +1243,11 @@ pub fn content_save_material(
     Ok(SaveResult { id, backup_warning })
 }
 
-fn copy_media(root: &str, path: &str) -> Result<(MediaFile, std::path::PathBuf), String> {
+fn copy_media(
+    root: &str,
+    path: &str,
+    context: Option<&crate::media_name::MediaContext>,
+) -> Result<(MediaFile, std::path::PathBuf), String> {
     use std::io;
     let root = crate::workspace::root(root)?;
     let source = std::path::Path::new(path)
@@ -1276,11 +1280,11 @@ fn copy_media(root: &str, path: &str) -> Result<(MediaFile, std::path::PathBuf),
         .ok_or("文件名无效")?
         .to_string_lossy()
         .to_string();
-    let time = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let target = actual.join(format!("{time}.{ext}"));
+    let stem = source
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("素材");
+    let target = actual.join(crate::media_name::filename(context, stem, &ext));
     let mut from = std::fs::File::open(&source).map_err(|e| e.to_string())?;
     let mut to = std::fs::OpenOptions::new()
         .write(true)
@@ -1302,7 +1306,7 @@ fn copy_media(root: &str, path: &str) -> Result<(MediaFile, std::path::PathBuf),
     ))
 }
 pub fn cli_import_media(root: &str, path: &str) -> Result<MediaFile, String> {
-    copy_media(root, path).map(|(media, _)| media)
+    copy_media(root, path, None).map(|(media, _)| media)
 }
 
 #[tauri::command]
@@ -1310,9 +1314,10 @@ pub async fn content_import_media(
     app: tauri::AppHandle,
     root: String,
     path: String,
+    context: Option<crate::media_name::MediaContext>,
 ) -> Result<MediaFile, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (media, dir) = copy_media(&root, &path)?;
+        let (media, dir) = copy_media(&root, &path, context.as_ref())?;
         app.asset_protocol_scope()
             .allow_directory(&dir, false)
             .map_err(|e| e.to_string())?;
@@ -2067,7 +2072,7 @@ mod tests {
         let source = base.join("original image.jpg");
         std::fs::write(&source, b"test image").unwrap();
         let (media, dir) =
-            copy_media(workspace.to_str().unwrap(), source.to_str().unwrap()).unwrap();
+            copy_media(workspace.to_str().unwrap(), source.to_str().unwrap(), None).unwrap();
         assert_eq!(media.kind, "image");
         assert_eq!(media.name, "original image.jpg");
         assert_eq!(std::fs::read(&media.path).unwrap(), b"test image");

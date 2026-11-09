@@ -7,9 +7,9 @@ import { articleHtml, articleMarkdown, articleMediaLink, mediaFileUrl } from './
 import { useTransientMessage } from './useTransientMessage';
 
 type MediaFile = { path: string; name: string; kind: 'image' | 'video' };
-type Props = { root: string; desktop: boolean; title: string; body: string; preview: boolean; onTitle: (value: string) => void; onBody: (value: string) => void; onBusy: (busy: boolean) => void; onMessage: (value: string) => void; onError: (value: string) => void; onOpenLink: (url: string) => void; isCurrent: () => boolean; onEditSelection: (selection: { start: number; end: number; text: string }, body: string) => void };
+type Props = { root: string; desktop: boolean; articleId: number; title: string; body: string; preview: boolean; onTitle: (value: string) => void; onBody: (value: string) => void; onBusy: (busy: boolean) => void; onMessage: (value: string) => void; onError: (value: string) => void; onOpenLink: (url: string) => void; isCurrent: () => boolean; onEditSelection: (selection: { start: number; end: number; text: string }, body: string) => void };
 
-export default function ArticleEditor({ root, desktop, title, body, preview, onTitle, onBody, onBusy, onMessage, onError, onOpenLink, isCurrent, onEditSelection }: Props) {
+export default function ArticleEditor({ root, desktop, articleId, title, body, preview, onTitle, onBody, onBusy, onMessage, onError, onOpenLink, isCurrent, onEditSelection }: Props) {
   const { t, tError } = useI18n();
   const input = useRef<HTMLTextAreaElement>(null);
   const currentBody = useRef(body);
@@ -57,7 +57,7 @@ export default function ArticleEditor({ root, desktop, title, body, preview, onT
     try {
       const path = await open({ multiple: false, filters: [{ name: kind === 'image' ? t("图片") : t("视频"), extensions: kind === 'image' ? ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif'] : ['mp4', 'mov', 'm4v', 'webm'] }] });
       if (typeof path !== 'string' || !isCurrent()) return;
-      const media = await invoke<MediaFile>('content_import_media', { root, path });
+      const media = await invoke<MediaFile>('content_import_media', { root, path, context: { kind: 'article', id: articleId, title } });
       if (!isCurrent()) { onError(t("文件已导入，但文章已切换，请重新插入。")); return; }
       if (currentBody.current !== originalBody) { setMediaError(t("文章内容已改变，请重新选择插入位置。")); return; }
       const url = mediaFileUrl(media.path);
