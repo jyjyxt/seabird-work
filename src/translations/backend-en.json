@@ -1,4 +1,10 @@
 {
+  "无法读取粘贴的图片": "Could not read the pasted image",
+  "图片超过 45 MB": "The image exceeds 45 MB",
+  "无法识别生成的图片格式": "The image format is not supported",
+  "无法读取生成的图片": "Could not read the image",
+  "压缩生成的图片失败": "Could not compress the image",
+  "无法保存生成的图片": "Could not save the image",
   "文章封面数据无法读取，无法安全检查文件引用": "Could not read an article cover; file references cannot be checked safely.",
   "文章版本数据无法读取，无法安全检查文件引用": "Could not read an article version; file references cannot be checked safely.",
   "素材目录不存在": "The media folder does not exist.",

@@ -1,4 +1,10 @@
 {
+  "粘贴封面图片": "Paste a cover image",
+  "点击这里粘贴图片": "Click here to paste an image",
+  "剪贴板中没有图片，请先复制图片。": "No image on the clipboard. Copy an image first.",
+  "图片超过 45 MB，请选择较小的图片。": "The image exceeds 45 MB. Choose a smaller image.",
+  "图片已导入，但文章或封面已改变，请重新添加。": "The image was imported, but the article or cover changed. Add it again.",
+  "粘贴图片失败：{0}": "Could not paste the image: {0}",
   "查看素材目录中的图片、视频及其关联，清理不再使用的文件。": "Review images and videos in your media folder, see where they are used, and remove unused files.",
   "刷新": "Refresh",
   "请在桌面应用中管理本地文件。": "Manage local files in the desktop app.",

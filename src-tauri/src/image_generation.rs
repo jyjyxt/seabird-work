@@ -229,7 +229,7 @@ fn save_compressed(
     if directory.parent() != Some(root) {
         return Err("素材目录不能指向工作目录之外".into());
     }
-    let filename = crate::media_name::filename(context, "生成图片", ext);
+    let filename = crate::media_name::filename(context, "图片", ext);
     let target = directory.join(&filename);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -280,6 +280,38 @@ pub async fn content_import_generated_image(
     .map_err(|e| format!("导入生成的图片失败：{e}"))?
 }
 
+fn decode_pasted_image(encoded: &str) -> Result<Vec<u8>, String> {
+    const MAX_IMAGE: usize = 45 * 1024 * 1024;
+    if encoded.len() > MAX_IMAGE.div_ceil(3) * 4 {
+        return Err("图片超过 45 MB".into());
+    }
+    let bytes = STANDARD.decode(encoded).map_err(|_| "无法读取粘贴的图片")?;
+    if bytes.len() > MAX_IMAGE {
+        return Err("图片超过 45 MB".into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn content_import_pasted_image(
+    app: tauri::AppHandle,
+    root: String,
+    encoded: String,
+    context: Option<crate::media_name::MediaContext>,
+) -> Result<crate::content::MediaFile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = crate::workspace::root(&root)?;
+        let bytes = decode_pasted_image(&encoded)?;
+        let (media, dir) = save_compressed(&root, &bytes, context.as_ref())?;
+        app.asset_protocol_scope()
+            .allow_directory(&dir, false)
+            .map_err(|e| e.to_string())?;
+        Ok(media)
+    })
+    .await
+    .map_err(|e| format!("粘贴图片失败：{e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,6 +346,40 @@ mod tests {
             80
         );
         assert!(compress(b"not an image").is_err());
+    }
+
+    #[test]
+    fn pasted_images_are_decoded_and_saved_compressed_with_article_name() {
+        use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+        let image = RgbImage::from_pixel(64, 64, Rgb([20, 60, 100]));
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(image)
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        let bytes = decode_pasted_image(&STANDARD.encode(png.get_ref())).unwrap();
+        assert!(decode_pasted_image("not base64!").is_err());
+        assert!(decode_pasted_image(&"A".repeat(45 * 1024 * 1024 / 3 * 4 + 4)).is_err());
+        let root = std::env::temp_dir().join(format!(
+            "seabird-paste-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let context = crate::media_name::MediaContext {
+            kind: "article".into(),
+            id: Some(42),
+            title: Some("测试文章".into()),
+        };
+        let (media, dir) = save_compressed(&root, &bytes, Some(&context)).unwrap();
+        assert!(media.name.contains("文章42-测试文章"));
+        assert!(media.name.ends_with(".jpg"));
+        assert_eq!(Path::new(&media.path).parent(), Some(dir.as_path()));
+        assert_eq!(image::open(&media.path).unwrap().width(), 64);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

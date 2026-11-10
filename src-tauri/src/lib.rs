@@ -909,6 +909,7 @@ pub fn run() {
             content::publication_delete,
             content::content_delete,
             image_generation::content_import_generated_image,
+            image_generation::content_import_pasted_image,
             content::content_import_media,
             content::content_media_list,
             content::content_media_delete
