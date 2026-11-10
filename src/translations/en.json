@@ -175,6 +175,7 @@
   "复制链接": "Copy link",
   "备注": "Notes",
   "图片和视频": "Images and videos",
+  "本地媒体": "Local media",
   "导入文件": "Import files",
   "文件会复制到本地素材目录；移除附件或删除素材不会删除文件。支持常见图片和视频格式，单个文件不超过 1 GB。": "Files are copied into the workspace. Removing an attachment or material won't delete the file. Common image and video formats are supported, up to 1 GB each.",
   "删除素材": "Delete material",

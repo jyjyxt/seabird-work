@@ -36,7 +36,7 @@ export default function MediaLibrary({ root, desktop, blocked, busy, onOpen }: P
     finally { setDeleting(''); }
   };
   return <>
-    <div className="content-page-heading"><div><span className="content-kicker">MEDIA</span><h1>{t('图片和视频')}</h1><p>{t('查看素材目录中的图片、视频及其关联，清理不再使用的文件。')}</p></div><button className="content-soft" disabled={loading || !!deleting} onClick={() => setReload(value => value + 1)}><RefreshCw size={14}/>{t('刷新')}</button></div>
+    <div className="content-page-heading"><div><span className="content-kicker">MEDIA</span><h1>{t('本地媒体')}</h1><p>{t('查看素材目录中的图片、视频及其关联，清理不再使用的文件。')}</p></div><button className="content-soft" disabled={loading || !!deleting} onClick={() => setReload(value => value + 1)}><RefreshCw size={14}/>{t('刷新')}</button></div>
     {!desktop ? <div className="content-empty">{t('请在桌面应用中管理本地文件。')}</div> : <>
       <div className="media-library-toolbar"><div role="group" aria-label={t('筛选文件')}><button type="button" className={filter === 'all' ? 'active' : ''} aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>{t('全部')} <span>{files.length}</span></button><button type="button" className={filter === 'unused' ? 'active' : ''} aria-pressed={filter === 'unused'} onClick={() => setFilter('unused')}>{t('未关联')} <span>{unused.length}</span></button></div><span>{t('未关联文件占用 {0}', fileSize(unused.reduce((sum, file) => sum + file.size, 0)))}</span></div>
       {(blocked || busy) && <p className="media-library-notice">{blocked ? t('有未保存的文章或素材，请先保存后再删除文件。') : t('Agent 正在工作，请结束后再删除文件。')}</p>}
