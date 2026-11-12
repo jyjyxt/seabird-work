@@ -4,6 +4,7 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Heading2, Heading3, ImagePlus, Sparkles, Video } from 'lucide-react';
 import { articleHtml, articleMarkdown, articleMediaLink, mediaFileUrl } from './articleFormat';
+import { copyFormattedArticle } from './articleClipboard';
 import { useTransientMessage } from './useTransientMessage';
 
 type MediaFile = { path: string; name: string; kind: 'image' | 'video' };
@@ -68,10 +69,12 @@ export default function ArticleEditor({ root, desktop, articleId, title, body, p
     } catch (error) { onError(t("添加文件失败：{0}", tError(error))); }
     finally { onBusy(false); }
   };
-  const copy = async (format: 'markdown' | 'html') => {
+  const copy = async (format: 'formatted' | 'markdown' | 'html') => {
     try {
-      await navigator.clipboard.writeText(format === 'markdown' ? articleMarkdown(title, body) : articleHtml(title, body));
-      onMessage(t("已复制 {0}{1}", format === 'markdown' ? 'Markdown' : 'HTML', /file:\/\//i.test(body) ? t('；本地文件需另行上传') : ''));
+      if (format === 'formatted') await copyFormattedArticle(articleHtml(title, body));
+      else await navigator.clipboard.writeText(format === 'markdown' ? articleMarkdown(title, body) : articleHtml(title, body));
+      const label = format === 'formatted' ? t('文章') : format === 'markdown' ? 'Markdown' : 'HTML';
+      onMessage(t("已复制 {0}{1}", label, /file:\/\//i.test(body) ? t('；本地文件需另行上传') : ''));
     } catch { onError(t("复制失败，请检查剪贴板权限。")); }
   };
   const previewFile = (url: string) => {
@@ -88,6 +91,7 @@ export default function ArticleEditor({ root, desktop, articleId, title, body, p
       <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => openMediaPicker('video')}><Video size={16}/> {t("视频")}</button>
       <button type="button" onMouseDown={e => e.preventDefault()} disabled={!hasSelection} onClick={() => { const range = selection(); const text = currentBody.current.slice(range.start, range.end); if (text) onEditSelection({ ...range, text }, currentBody.current); }}><Sparkles size={16}/> {t("修改选中内容")}</button></>}
       <span className="article-editor-spacer"/>
+      <button type="button" onClick={() => void copy('formatted')}>{t("复制文章")}</button>
       <button type="button" onClick={() => void copy('markdown')}>{t("复制 Markdown")}</button>
       <button type="button" onClick={() => void copy('html')}>{t("复制 HTML")}</button>
     </div>
