@@ -35,6 +35,15 @@ export function articleMarkdown(title: string, body: string): string {
   return [heading ? `# ${heading}` : '', body.replace(/^\n+|\n+$/g, '')].filter(Boolean).join('\n\n');
 }
 
+export function articleImages(body: string): string[] {
+  const markdown = new Marked();
+  const images: string[] = [];
+  markdown.walkTokens(markdown.lexer(body), token => {
+    if (token.type === 'image' && token.href && !images.includes(token.href)) images.push(token.href);
+  });
+  return images;
+}
+
 // Local files are converted to asset URLs only for the in-app preview.
 export function articleHtml(title: string, body: string, previewUrl?: (fileUrl: string) => string): string {
   const urlFor = (url: string, link = false) => {

@@ -15,6 +15,14 @@
   "无法读取素材目录": "Could not read the media folder.",
   "无法读取文件信息": "Could not read file information.",
   "exact": {
+    "保存后无法确认封面，请刷新文章查看。": "Could not confirm the cover after saving. Refresh the article to check.",
+    "文章配图超过 64 张，请减少配图后重试。": "The article has more than 64 images. Remove some images and try again.",
+    "无法读取文章配图": "Could not read article images",
+    "无法准备文章配图": "Could not prepare article images",
+    "无法创建临时目录": "Could not create a temporary folder",
+    "无法保存文章配图拼图": "Could not save the article image collage",
+    "无法清理封面临时文件": "Could not clean up temporary cover files",
+    "临时目录无效": "Invalid temporary folder",
     "封面已被修改，请检查后重新生成。": "The cover has changed. Check it and generate again.",
     "生成的文件不是图片，请重试。": "The generated file is not an image. Please try again.",
     "文章不存在，请刷新后重试。": "The article no longer exists. Refresh and try again.",
@@ -96,6 +104,9 @@
     "未找到支持的终端程序": "No supported terminal application was found"
   },
   "prefixes": {
+    "无法读取文章配图：": "Could not read article image: ",
+    "文章配图不在工作目录中：": "Article image is outside the workspace: ",
+    "文章配图超过 25 MB：": "Article image exceeds 25 MB: ",
     "无法打开工作目录：": "Couldn't open workspace: ",
     "无法读取文本文件：": "Couldn't read text file: ",
     "无法读取内容：": "Couldn't load content: ",

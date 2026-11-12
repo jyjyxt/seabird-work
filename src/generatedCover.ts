@@ -30,5 +30,7 @@ export async function saveGeneratedCover(target: CoverTarget, path: string, invo
   if (!article) throw new Error('文章不存在，请刷新后重试。');
   if (!target.canApply() || JSON.stringify(article.cover) !== JSON.stringify(target.original)) throw new Error('封面已被修改，请检查后重新生成。');
   const result = await invoke<{ backup_warning: string | null }>('content_save_article', { root: target.root, item: { ...article, cover: media }, expected: article });
+  const confirmed = await invoke<{ articles: Article[] }>('content_load', { root: target.root });
+  if (JSON.stringify(confirmed.articles.find(item => item.id === target.id)?.cover) !== JSON.stringify(media)) throw new Error('保存后无法确认封面，请刷新文章查看。');
   return result.backup_warning;
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { FileImage, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { useI18n } from './i18n';
+import { MediaPreviewDialog } from './MediaDialogs';
 
 type Reference = { kind: 'article' | 'material'; id: number; title: string; same_workspace: boolean };
 type StoredMedia = { path: string; name: string; kind: 'image' | 'video'; size: number; references: Reference[] };
@@ -17,6 +18,7 @@ export default function MediaLibrary({ root, desktop, blocked, busy, onOpen }: P
   const [deleting, setDeleting] = useState('');
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  const [preview, setPreview] = useState<StoredMedia | null>(null);
   useEffect(() => {
     let active = true;
     setFiles([]); setError('');
@@ -42,10 +44,11 @@ export default function MediaLibrary({ root, desktop, blocked, busy, onOpen }: P
       {(blocked || busy) && <p className="media-library-notice">{blocked ? t('有未保存的文章或素材，请先保存后再删除文件。') : t('Agent 正在工作，请结束后再删除文件。')}</p>}
       {error && <div className="content-feedback is-error" role="alert">{error}</div>}
       {loading ? <div className="content-empty">{t('正在读取文件…')}</div> : visible.length ? <div className="media-library-list">{visible.map(file => <div className="media-library-row" key={file.path}>
-        <div className="media-library-preview">{file.kind === 'image' ? <img src={convertFileSrc(file.path)} alt="" loading="lazy"/> : <><video src={convertFileSrc(file.path)} muted preload="metadata"/><Play size={16} fill="currentColor"/></>}</div>
+        <button type="button" className="media-library-preview" aria-label={t('查看 {0}', file.name)} onClick={() => setPreview(file)}>{file.kind === 'image' ? <img src={convertFileSrc(file.path)} alt="" loading="lazy"/> : <><video src={convertFileSrc(file.path)} muted preload="metadata"/><Play size={16} fill="currentColor"/></>}</button>
         <div className="media-library-info"><b title={file.name}>{file.name}</b><small>{file.kind === 'image' ? t('图片') : t('视频')} · {fileSize(file.size)}</small><div className="media-library-references">{file.references.length ? file.references.map(ref => ref.same_workspace ? <button type="button" key={`${ref.kind}-${ref.id}`} onClick={() => onOpen(ref)} title={ref.title}>{ref.kind === 'article' ? t('文章') : t('素材')} · {ref.title}</button> : <span key={`${ref.kind}-${ref.id}`} title={ref.title}>{t('其他工作目录')} · {ref.title}</span>) : <span>{t('未关联')}</span>}</div></div>
         <button type="button" className="media-library-delete" title={file.references.length ? t('请先移除文件关联') : t('删除文件')} aria-label={t('删除文件 {0}', file.name)} disabled={!!file.references.length || blocked || busy || !!deleting} onClick={() => void remove(file)}><Trash2 size={16}/></button>
       </div>)}</div> : <div className="content-empty"><FileImage size={24}/><strong>{filter === 'unused' ? t('没有未关联的文件') : t('还没有本地图片或视频')}</strong></div>}
     </>}
+    {preview && <MediaPreviewDialog media={preview} onClose={() => setPreview(null)}/>}
   </>;
 }

@@ -4,6 +4,7 @@ mod backup;
 mod bridge;
 mod cli;
 mod content;
+mod cover_reference;
 mod image_generation;
 mod interactive;
 mod media_name;
@@ -910,6 +911,8 @@ pub fn run() {
             content::content_delete,
             image_generation::content_import_generated_image,
             image_generation::content_import_pasted_image,
+            cover_reference::prepare_cover_reference,
+            cover_reference::remove_cover_reference,
             content::content_import_media,
             content::content_media_list,
             content::content_media_delete

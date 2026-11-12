@@ -19,14 +19,22 @@ test('imports the generated file and saves the cover with the latest article as 
   const invoke = async (command, args) => {
     calls.push([command, args]);
     if (command === 'content_import_generated_image') return cover;
-    if (command === 'content_load') return { articles: [article] };
+    if (command === 'content_load') return { articles: [calls.some(([name]) => name === 'content_save_article') ? { ...article, cover } : article] };
     if (command === 'content_save_article') return { backup_warning: 'backup failed' };
     throw new Error(command);
   };
   assert.equal(await saveGeneratedCover(target, '/tmp/image.png', invoke), 'backup failed');
-  assert.deepEqual(calls.map(call => call[0]), ['content_import_generated_image', 'content_load', 'content_save_article']);
+  assert.deepEqual(calls.map(call => call[0]), ['content_import_generated_image', 'content_load', 'content_save_article', 'content_load']);
   assert.deepEqual(calls[0][1], { root: '/work', path: '/tmp/image.png', context: { kind: 'article', id: 1, title: '标题' } });
   assert.deepEqual(calls[2][1], { root: '/work', item: { ...article, cover }, expected: article });
+});
+
+test('does not report success when the saved cover cannot be confirmed', async () => {
+  await assert.rejects(saveGeneratedCover(target, '/tmp/image.png', async command => {
+    if (command === 'content_import_generated_image') return cover;
+    if (command === 'content_load') return { articles: [article] };
+    if (command === 'content_save_article') return { backup_warning: null };
+  }), /无法确认封面/);
 });
 
 test('does not replace a cover changed locally or in the database', async () => {

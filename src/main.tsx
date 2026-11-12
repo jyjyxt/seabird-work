@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
-import { ArrowUpRight, Bookmark, Bot, Braces, CalendarDays, ChevronDown, ChevronRight, Compass, Database, FileCode2, FileText, Folder, FolderOpen, HardDrive, History, Layers2, PanelLeft, Play, Plus, RefreshCw, Save, Send, Square, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, Bookmark, Bot, Braces, CalendarDays, ChevronDown, ChevronRight, Compass, Copy, Database, FileCode2, FileText, Folder, FolderOpen, HardDrive, History, Layers2, PanelLeft, Play, Plus, RefreshCw, Save, Send, Square, Trash2, X } from 'lucide-react';
 import seabirdLogo from './assets/seabird.svg';
 import { version as appVersion } from '../package.json';
 import './styles.css';
@@ -91,7 +91,8 @@ function App() {
   const [articleContextTitle, setArticleContextTitle] = useState('');
   const articleApply = useRef<((target: ArticleTarget, edit: ArticleEdit, onUndo: () => void) => string | null) | null>(null);
   const activeArticleTarget = useRef<ArticleTarget | null>(null);
-  const activeCover = useRef<{ target: NonNullable<AgentContext['cover']>; output: string } | null>(null);
+  const activeCover = useRef<{ target: NonNullable<AgentContext['cover']>; output: string; directory?: string } | null>(null);
+  const preparingCover = useRef(false);
   const setArticleContext = useCallback((context: (() => AgentContext) | null, title?: string) => { articleContext.current = context; setArticleContextAvailable(!!context); setArticleContextTitle(title || ''); }, []);
   const setArticleApply = useCallback((apply: ((target: ArticleTarget, edit: ArticleEdit, onUndo: () => void) => string | null) | null) => { articleApply.current = apply; }, []);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -253,19 +254,29 @@ function App() {
           setRequests([]);
           setStoppingAgent(false);
           void (async () => {
+            let generatedPath: string | null = null;
+            let saved = false;
             try {
               const path = generatedCoverPath(cover.output);
               if (!path) throw new Error(t('没有收到生成图片的文件路径，请重试。'));
+              generatedPath = path;
+              const normalizedPath = path.replace(/\\/g, '/');
+              const normalizedDirectory = cover.directory?.replace(/\\/g, '/');
+              if (normalizedDirectory && (!normalizedPath.startsWith(`${normalizedDirectory}/`) || normalizedPath.slice(normalizedDirectory.length + 1).split('/').includes('..'))) throw new Error(t('生成的图片不在临时目录中，请重试。'));
               const warning = await saveGeneratedCover(cover.target, path, invoke);
+              saved = true;
               updateConversation(current, c => ({ ...c, messages: appendMessage(c.messages || [], 'system', warning ? t('封面已保存，但备份失败：{0}', tError(warning)) : t('封面已保存到文章')) }));
             } catch (error) {
               updateConversation(current, c => ({ ...c, messages: appendMessage(c.messages || [], 'system', t('封面未能保存：{0}', tError(error))) }));
+              if (generatedPath) updateConversation(current, c => ({ ...c, messages: appendMessage(c.messages || [], 'system', t('生成的原图保留在：{0}', generatedPath)) }));
             } finally {
+              if (cover.directory && (saved || !generatedPath)) { try { await invoke('remove_cover_reference', { directory: cover.directory }); } catch (error) { fail(error); } }
               stopRequested.current = false; activeRun.current = ''; activeArticleTarget.current = null; setAgentRunning(false);
             }
           })();
           return;
         }
+        if (cover?.directory) void invoke('remove_cover_reference', { directory: cover.directory }).catch(fail);
         if (stopRequested.current || data.kind === 'error') updateConversation(current, c => ({ ...c, messages: appendMessage(c.messages || [], 'system', stopRequested.current ? '任务已停止' : data.text) }));
         setRequests([]);
         stopRequested.current = false;
@@ -355,8 +366,20 @@ function App() {
     updateConversation(current.id, c => ({ ...c, messages: appendMessage(c.messages || [], 'user', task + (displayReferences ? `\n\n${t('引用')}:\n${displayReferences}` : '')) }));
     setPrompt(''); setTaskSuggestion(''); taskContext.current = null; setSelectedText(''); setReferences([]); setReferencePickerOpen(false); setReferenceSearch('');
     setAgentRunning(true);
-    try { const context = `\n\nSeabird 可执行文件：${JSON.stringify(executablePath)}；工作目录：${JSON.stringify(root)}。如需读取或保存 Seabird 素材和文章，请先运行该程序的 --help，使用 content 命令。读取完整内容后再修改，更新时提供读取到的原始对象作为 expected，保留未要求修改的字段。保存后报告内容 ID；若有备份警告请告知用户。整理素材时保留原文或官方页面链接，以及已知的图片和视频原始链接，分别保存到 url、image_url 和 video_url；没有可靠链接时留空，不要猜测。默认不下载图片或视频，只有用户明确要求下载或完成任务确实需要本地文件时才下载。\n\n${attachedContext?.article ? `当前任务指向正在编辑的文章，不要将该文章建议保存为新文章。需要修改文章时，在正常回复后附加以下代码块，让用户确认应用：\n\`\`\`seabird-edit\n{"body":"${attachedContext.article.selection ? '仅选中文字的完整替换内容' : '修改后的完整正文'}"${attachedContext.article.selection ? '' : ',"title":"文章的完整标题"'}}\n\`\`\`\n正文必须使用 JSON 字符串编码。只在用户需要修改时返回此代码块。${attachedContext.article.selection ? '不要修改选区之外的内容。' : '保留未要求修改的正文和附件引用。'}` : `如果本次对话产生了值得作为新素材或新文章保存的具体内容，且尚未保存，请在正常回复之后附加一个代码块，供用户选择是否保存。不要为了凑代码块而建议保存普通问答、执行过程或空泛建议；不要把已保存的内容再次建议保存。代码块格式必须严格为：\n\`\`\`seabird-save\n[{"kind":"material","title":"标题","body":"完整素材内容","source":"准确来源或空字符串","url":"原文或官方页面链接或空字符串","image_url":"图片链接或空字符串","video_url":"视频链接或空字符串","tags":"逗号分隔的标签或空字符串"}]\n\`\`\`\nkind 只能是 material 或 article；文章的 body 是完整原稿。可放多个独立建议，最多 5 个。内容必须足以直接保存，不要虚构来源或链接。用户明确要求直接保存或修改时，仍按用户要求执行。`}`; await invoke('start_interactive', { root, id: current.agent, prompt: task + (referenceText ? `\n\n用户引用了以下内容，请读取后结合用户要求处理：\n${referenceText}` : '') + (attachedContext ? `\n\n${attachedContext.text}` : '') + context, runId, sessionId: current.sessionId || null }); }
-    catch (e) { if (activeRun.current === runId) { activeRun.current = ''; activeArticleTarget.current = null; activeCover.current = null; setAgentRunning(false); } updateConversation(current.id, c => ({ ...c, messages: appendMessage(c.messages || [], 'system', t('启动失败：{0}', tError(e))) })); fail(e); }
+    try {
+      let coverInstruction = '';
+      if (attachedContext?.cover) {
+        preparingCover.current = true;
+        const prepared = await invoke<{ directory: string; reference: string | null }>('prepare_cover_reference', { root, sources: attachedContext.cover.referenceImages || [] });
+        preparingCover.current = false;
+        if (activeCover.current) activeCover.current.directory = prepared.directory;
+        if (stopRequested.current) throw new Error(t('任务已停止'));
+        coverInstruction = `\n\n封面临时目录：${JSON.stringify(prepared.directory)}。请将本次生成的原图移动到此目录，返回此目录中原图的绝对路径；应用会导入压缩后的图片并清理此目录。使用 Seabird CLI 生图时，输入 JSON 必须包含 prompt、article_id、title 和 output_directory，output_directory 为该临时目录；命令返回的 path 即可用于 seabird-cover。${prepared.reference ? `文章配图已拼成参考图 ${JSON.stringify(prepared.reference)}；请将该图片作为输入传给你的生图工具，让新封面参考它。使用 Seabird CLI 时，JSON 还必须包含 reference_image，值为上述参考图路径。如果生图工具无法使用参考图，请说明原因，不要改成无参考图生成。` : ''}`;
+      }
+      const context = `\n\nSeabird 可执行文件：${JSON.stringify(executablePath)}；工作目录：${JSON.stringify(root)}。如需读取或保存 Seabird 素材和文章，请先运行该程序的 --help，使用 content 命令。读取完整内容后再修改，更新时提供读取到的原始对象作为 expected，保留未要求修改的字段。保存后报告内容 ID；若有备份警告请告知用户。整理素材时保留原文或官方页面链接，以及已知的图片和视频原始链接，分别保存到 url、image_url 和 video_url；没有可靠链接时留空，不要猜测。默认不下载图片或视频，只有用户明确要求下载或完成任务确实需要本地文件时才下载。\n\n${attachedContext?.article ? `当前任务指向正在编辑的文章，不要将该文章建议保存为新文章。需要修改文章时，在正常回复后附加以下代码块，让用户确认应用：\n\`\`\`seabird-edit\n{"body":"${attachedContext.article.selection ? '仅选中文字的完整替换内容' : '修改后的完整正文'}"${attachedContext.article.selection ? '' : ',"title":"文章的完整标题"'}}\n\`\`\`\n正文必须使用 JSON 字符串编码。只在用户需要修改时返回此代码块。${attachedContext.article.selection ? '不要修改选区之外的内容。' : '保留未要求修改的正文和附件引用。'}` : `如果本次对话产生了值得作为新素材或新文章保存的具体内容，且尚未保存，请在正常回复之后附加一个代码块，供用户选择是否保存。不要为了凑代码块而建议保存普通问答、执行过程或空泛建议；不要把已保存的内容再次建议保存。代码块格式必须严格为：\n\`\`\`seabird-save\n[{"kind":"material","title":"标题","body":"完整素材内容","source":"准确来源或空字符串","url":"原文或官方页面链接或空字符串","image_url":"图片链接或空字符串","video_url":"视频链接或空字符串","tags":"逗号分隔的标签或空字符串"}]\n\`\`\`\nkind 只能是 material 或 article；文章的 body 是完整原稿。可放多个独立建议，最多 5 个。内容必须足以直接保存，不要虚构来源或链接。用户明确要求直接保存或修改时，仍按用户要求执行。`}`;
+      await invoke('start_interactive', { root, id: current.agent, prompt: task + (referenceText ? `\n\n用户引用了以下内容，请读取后结合用户要求处理：\n${referenceText}` : '') + (attachedContext ? `\n\n${attachedContext.text}` : '') + coverInstruction + context, runId, sessionId: current.sessionId || null });
+    }
+    catch (e) { preparingCover.current = false; const directory = activeCover.current?.directory; if (directory) { try { await invoke('remove_cover_reference', { directory }); } catch (error) { fail(error); } } if (activeRun.current === runId) { activeRun.current = ''; activeArticleTarget.current = null; activeCover.current = null; setAgentRunning(false); setStoppingAgent(false); } updateConversation(current.id, c => ({ ...c, messages: appendMessage(c.messages || [], 'system', stopRequested.current ? t('任务已停止') : t('启动失败：{0}', tError(e))) })); if (!stopRequested.current) fail(e); stopRequested.current = false; }
   };
   const lookupPlatform = async (url: string): Promise<{ name: string; image_url: string }> => {
     if (!desktop || !root) throw new Error(t("请在桌面应用中使用 Agent，或手动填写。"));
@@ -444,6 +467,7 @@ function App() {
     if (!activeRun.current || stoppingAgent) return;
     stopRequested.current = true;
     setStoppingAgent(true);
+    if (preparingCover.current) return;
     try { await invoke('stop_interactive', { runId: activeRun.current }); }
     catch (e) { stopRequested.current = false; setStoppingAgent(false); fail(e); }
   };
@@ -521,7 +545,7 @@ function App() {
             const displayText = message.role === 'assistant' ? hideGeneratedCoverBlock(message.text) : message.text;
             const articleEdit = message.role === 'assistant' && message.articleTarget ? parseArticleEdit(displayText) : { text: displayText, edit: null };
             const parsed = message.role === 'assistant' && !message.articleTarget ? parseSaveSuggestions(articleEdit.text) : { text: articleEdit.text, suggestions: [] };
-            return <div className={`chat-message chat-${message.role}`} key={index}><div className="chat-label">{message.role === 'user' ? t("你") : message.role === 'assistant' ? (agentInfo[currentConversation?.agent || '']?.name || 'Agent') : t("状态")}</div>{parsed.text && <pre>{parsed.text}</pre>}{parsed.suggestions.map((suggestion, suggestionIndex) => {
+            return <div className={`chat-message chat-${message.role}`} key={index}>{message.role === 'user' && message.text && <button type="button" className="chat-copy" aria-label={t("复制消息")} title={t("复制消息")} onClick={async () => { try { await navigator.clipboard.writeText(message.text); setNotice(t("消息已复制")); } catch { setNotice(t("复制失败，请手动选择消息复制")); } }}><Copy size={14}/></button>}{message.role !== 'user' && <div className="chat-label">{message.role === 'assistant' ? (agentInfo[currentConversation?.agent || '']?.name || 'Agent') : t("状态")}</div>}{parsed.text && <pre>{parsed.text}</pre>}{parsed.suggestions.map((suggestion, suggestionIndex) => {
               const saved = message.savedSuggestions?.[suggestionIndex];
               return <div className="chat-save-suggestion" key={suggestionIndex}><div><small>{suggestion.kind === 'material' ? t("建议保存为素材") : t("建议保存为文章")}</small><strong>{suggestion.title}</strong></div><button type="button" className="content-soft" disabled={!!saved || agentRunning || !!savingSuggestion || !desktop} onClick={() => void saveSuggestion(index, suggestionIndex, suggestion)}>{saved ? t("已保存") : savingSuggestion === `${index}:${suggestionIndex}` ? t("保存中…") : suggestion.kind === 'material' ? t("保存素材") : t("保存文章")}</button><details><summary>{t("查看保存内容")}</summary><pre>{suggestion.body}{suggestion.source && t('\n\n来源：{0}', suggestion.source)}{suggestion.url && t('\n链接：{0}', suggestion.url)}{suggestion.image_url && t('\n图片链接：{0}', suggestion.image_url)}{suggestion.video_url && t('\n视频链接：{0}', suggestion.video_url)}{suggestion.tags && t('\n标签：{0}', suggestion.tags)}</pre></details>{saved?.warning && <p role="status">{t("已保存，但备份失败：")}{tError(saved.warning)}</p>}</div>;
             })}{articleEdit.edit && message.articleTarget && <div className="chat-save-suggestion"><div><small>{message.articleTarget.selection ? t("选中内容的修改") : t("当前文章的修改")}</small><strong>{articleEdit.edit.title || (message.articleTarget.selection ? t("替换选中的内容") : t("更新当前文章"))}</strong></div><button type="button" className="content-soft" disabled={message.editApplied || agentRunning} onClick={() => applySuggestedEdit(index, message, articleEdit.edit!)}>{message.editApplied ? t("已应用") : message.articleTarget.selection ? t("替换选中内容") : t("应用到文章")}</button><details open={!!message.articleTarget.selection}><summary>{t("查看修改内容")}</summary>{message.articleTarget.selection && <><small>{t("原文")}</small><pre>{message.articleTarget.selection.text}</pre></>}<small>{t("修改后")}</small><pre>{articleEdit.edit.body}</pre></details></div>}</div>;

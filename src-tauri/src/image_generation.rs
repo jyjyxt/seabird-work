@@ -15,6 +15,8 @@ pub struct ImageRequest {
     pub prompt: String,
     pub article_id: Option<i64>,
     pub title: Option<String>,
+    pub reference_image: Option<String>,
+    pub output_directory: Option<String>,
 }
 
 struct Provider {
@@ -113,7 +115,46 @@ fn select_model(value: &Value) -> Option<&str> {
         })
 }
 
-fn request_image(provider: &Provider, prompt: &str) -> Result<Vec<u8>, String> {
+fn image_request(
+    client: &reqwest::blocking::Client,
+    provider: &Provider,
+    model: &str,
+    prompt: &str,
+    reference: Option<Vec<u8>>,
+) -> Result<reqwest::blocking::RequestBuilder, String> {
+    if let Some(reference) = reference {
+        let url = provider
+            .base
+            .join("images/edits")
+            .map_err(|_| "Codex 模型服务地址无效")?;
+        let image = reqwest::blocking::multipart::Part::bytes(reference)
+            .file_name("reference.png")
+            .mime_str("image/png")
+            .map_err(|_| "无法读取参考图")?;
+        let form = reqwest::blocking::multipart::Form::new()
+            .text("model", model.to_owned())
+            .text("prompt", prompt.to_owned())
+            .text("size", "1536x1024")
+            .text("n", "1")
+            .part("image[]", image);
+        Ok(client.post(url).bearer_auth(&provider.key).multipart(form))
+    } else {
+        let url = provider
+            .base
+            .join("images/generations")
+            .map_err(|_| "Codex 模型服务地址无效")?;
+        Ok(client
+            .post(url)
+            .bearer_auth(&provider.key)
+            .json(&json!({"model": model, "prompt": prompt, "size":"1536x1024", "n":1})))
+    }
+}
+
+fn request_image(
+    provider: &Provider,
+    prompt: &str,
+    reference: Option<Vec<u8>>,
+) -> Result<Vec<u8>, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(240))
         .redirect(reqwest::redirect::Policy::none())
@@ -131,15 +172,8 @@ fn request_image(provider: &Provider, prompt: &str) -> Result<Vec<u8>, String> {
             .map_err(|_| "无法连接生图服务，请检查网络和服务地址")?,
     )?;
     let model = select_model(&models).ok_or("当前 Codex 服务未提供支持的生图模型")?;
-    let url = provider
-        .base
-        .join("images/generations")
-        .map_err(|_| "Codex 模型服务地址无效")?;
     let result = response_json(
-        client
-            .post(url)
-            .bearer_auth(&provider.key)
-            .json(&json!({"model": model, "prompt": prompt, "size":"1536x1024", "n":1}))
+        image_request(&client, provider, model, prompt, reference)?
             .send()
             .map_err(|_| "生图请求失败，请检查网络后重试")?,
     )?;
@@ -169,12 +203,56 @@ pub fn generate(
         return Err("图片描述不能为空或超过长度限制".into());
     }
     let root = crate::workspace::root(workspace)?;
+    let directory = request.output_directory.as_ref().map(PathBuf::from);
+    if directory
+        .as_deref()
+        .is_some_and(|dir| !crate::cover_reference::valid_directory(dir))
+    {
+        return Err("封面临时目录无效".into());
+    }
+    let reference = if let Some(path) = &request.reference_image {
+        let directory = directory.as_ref().ok_or("使用参考图需要指定封面临时目录")?;
+        if Path::new(path) != directory.join("reference.png") {
+            return Err("参考图路径无效".into());
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .map_err(|_| "无法读取参考图")?
+            .take(25 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "无法读取参考图")?;
+        if bytes.len() > 25 * 1024 * 1024 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("参考图无效或超过 25 MB".into());
+        }
+        Some(bytes)
+    } else {
+        None
+    };
     let home = std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|h| h.join(".codex")))
         .ok_or("无法找到 Codex 配置目录")?;
     let provider = read_provider(&home)?;
-    let bytes = request_image(&provider, prompt)?;
+    let bytes = request_image(&provider, prompt, reference)?;
+    if let Some(directory) = directory {
+        let path = directory.join("generated.png");
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|_| "无法保存生成的图片")?;
+        use std::io::Write;
+        if file.write_all(&bytes).is_err() {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            return Err("无法保存生成的图片".into());
+        }
+        return Ok(crate::content::MediaFile {
+            path: path.to_string_lossy().into_owned(),
+            name: "generated.png".into(),
+            kind: "image".into(),
+        });
+    }
     let context = crate::media_name::MediaContext {
         kind: "article".into(),
         id: request.article_id,
@@ -315,6 +393,100 @@ pub async fn content_import_pasted_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reference_uses_edits_endpoint_and_multipart() {
+        let provider = Provider {
+            base: reqwest::Url::parse("https://example.test/v1/").unwrap(),
+            key: "test".into(),
+        };
+        let client = reqwest::blocking::Client::new();
+        let request = image_request(
+            &client,
+            &provider,
+            "gpt-image-2",
+            "reference prompt",
+            Some(vec![1, 2, 3]),
+        )
+        .unwrap()
+        .build()
+        .unwrap();
+        assert_eq!(request.url().path(), "/v1/images/edits");
+        assert!(request.headers()[reqwest::header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("multipart/form-data;"));
+        let plain = image_request(&client, &provider, "gpt-image-2", "prompt", None)
+            .unwrap()
+            .build()
+            .unwrap();
+        assert_eq!(plain.url().path(), "/v1/images/generations");
+        assert_eq!(
+            plain.headers()[reqwest::header::CONTENT_TYPE],
+            "application/json"
+        );
+    }
+
+    #[test]
+    fn multipart_sends_reference_bytes_and_prompt() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            let mut buffer = [0; 4096];
+            loop {
+                let count = stream.read(&mut buffer).unwrap();
+                assert_ne!(count, 0);
+                bytes.extend_from_slice(&buffer[..count]);
+                if let Some(header_end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let header = String::from_utf8_lossy(&bytes[..header_end]);
+                    let length: usize = header
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length: ")
+                                .and_then(|v| v.parse().ok())
+                        })
+                        .unwrap();
+                    if bytes.len() >= header_end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .unwrap();
+            bytes
+        });
+        let provider = Provider {
+            base: reqwest::Url::parse(&format!("http://{address}/v1/")).unwrap(),
+            key: "test".into(),
+        };
+        let reference = b"reference-image-bytes".to_vec();
+        let response = image_request(
+            &reqwest::blocking::Client::new(),
+            &provider,
+            "gpt-image-2",
+            "cover prompt",
+            Some(reference.clone()),
+        )
+        .unwrap()
+        .send()
+        .unwrap();
+        assert!(response.status().is_success());
+        let sent = server.join().unwrap();
+        assert!(sent.windows(reference.len()).any(|w| w == reference));
+        assert!(sent
+            .windows(b"cover prompt".len())
+            .any(|w| w == b"cover prompt"));
+        assert!(sent
+            .windows(b"name=\"image[]\"".len())
+            .any(|w| w == b"name=\"image[]\""));
+    }
     #[test]
     fn compresses_generated_images_and_preserves_transparency() {
         use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};

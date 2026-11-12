@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { articleHtml, articleMediaLink } from '../src/articleFormat.ts';
+import { articleHtml, articleMediaLink, articleImages } from '../src/articleFormat.ts';
+
+test('finds article images in markdown while ignoring code and repeated sources', () => {
+  const body = '![local](<file:///tmp/one%20image.png>)\n\n![remote][photo]\n\n![again][photo]\n\n`![code](ignored.png)`\n\n[photo]: https://example.com/photo.jpg';
+  assert.deepEqual(articleImages(body), ['file:///tmp/one%20image.png', 'https://example.com/photo.jpg']);
+});
 
 test('inserts and renders direct image and video URLs safely', () => {
   const image = articleMediaLink('image', 'https://example.com/image.png?a=1&b=2');
