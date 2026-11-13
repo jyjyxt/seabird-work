@@ -15,37 +15,39 @@ fn source_url(input: &str) -> Result<tauri::Url, String> {
 #[tauri::command]
 pub async fn content_open_url(url: String) -> Result<(), String> {
     let url = source_url(&url)?.to_string();
-    tauri::async_runtime::spawn_blocking(move || {
-        #[cfg(target_os = "macos")]
-        let mut command = std::process::Command::new("open");
-        #[cfg(target_os = "linux")]
-        let mut command = std::process::Command::new("xdg-open");
-        #[cfg(target_os = "windows")]
-        let mut command = {
-            let mut command = std::process::Command::new("rundll32.exe");
-            command.arg("url.dll,FileProtocolHandler");
-            command
-        };
-        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-        {
-            let status = command
-                .arg(url)
-                .status()
-                .map_err(|e| format!("无法打开链接：{e}"))?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err("无法打开链接，请检查浏览器设置".into())
-            }
+    tauri::async_runtime::spawn_blocking(move || open_url(&url))
+        .await
+        .map_err(|e| format!("无法打开链接：{e}"))?
+}
+
+pub(crate) fn open_url(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "linux")]
+    let mut command = std::process::Command::new("xdg-open");
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("rundll32.exe");
+        command.arg("url.dll,FileProtocolHandler");
+        command
+    };
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    {
+        let status = command
+            .arg(url)
+            .status()
+            .map_err(|e| format!("无法打开链接：{e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("无法打开链接，请检查浏览器设置".into())
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-        {
-            let _ = url;
-            Err("当前系统不支持打开链接".into())
-        }
-    })
-    .await
-    .map_err(|e| format!("无法打开链接：{e}"))?
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _ = url;
+        Err("当前系统不支持打开链接".into())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

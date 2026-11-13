@@ -263,8 +263,8 @@ pub fn generate(
 }
 
 // Decode before creating the destination so an invalid image never leaves a partial original.
-fn compress(bytes: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
-    use image::{ImageEncoder, ImageReader, Limits};
+fn decode_image(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    use image::{ImageReader, Limits};
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|_| "无法识别生成的图片格式")?;
@@ -273,7 +273,12 @@ fn compress(bytes: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
     limits.max_image_height = Some(16384);
     limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
-    let image = reader.decode().map_err(|_| "无法读取生成的图片")?;
+    reader.decode().map_err(|_| "无法读取生成的图片".into())
+}
+
+fn compress(bytes: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
+    use image::ImageEncoder;
+    let image = decode_image(bytes)?;
     let mut output = Vec::new();
     if image.color().has_alpha() && image.to_rgba8().pixels().any(|p| p.0[3] != 255) {
         let rgba = image.to_rgba8();
@@ -295,12 +300,51 @@ fn compress(bytes: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
     }
 }
 
+fn compress_screenshot(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    use image::{
+        codecs::png::{CompressionType, FilterType, PngEncoder},
+        ImageEncoder,
+    };
+    let image = decode_image(bytes)?;
+    let mut output = Vec::new();
+    let encoder =
+        PngEncoder::new_with_quality(&mut output, CompressionType::Best, FilterType::Adaptive);
+    if image.color().has_alpha() {
+        let rgba = image.to_rgba8();
+        encoder.write_image(
+            rgba.as_raw(),
+            rgba.width(),
+            rgba.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+    } else {
+        let rgb = image.to_rgb8();
+        encoder.write_image(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+    }
+    .map_err(|_| "压缩生成的图片失败")?;
+    Ok(output)
+}
+
 fn save_compressed(
     root: &Path,
     bytes: &[u8],
     context: Option<&crate::media_name::MediaContext>,
 ) -> Result<(crate::content::MediaFile, PathBuf), String> {
     let (compressed, ext) = compress(bytes)?;
+    save_encoded(root, &compressed, ext, context)
+}
+
+fn save_encoded(
+    root: &Path,
+    compressed: &[u8],
+    ext: &str,
+    context: Option<&crate::media_name::MediaContext>,
+) -> Result<(crate::content::MediaFile, PathBuf), String> {
     let directory = root.join("seabird-media");
     std::fs::create_dir_all(&directory).map_err(|_| "无法创建素材目录")?;
     let directory = directory.canonicalize().map_err(|_| "无法打开素材目录")?;
@@ -315,7 +359,7 @@ fn save_compressed(
         .open(&target)
         .map_err(|_| "无法保存生成的图片")?;
     use std::io::Write;
-    if file.write_all(&compressed).is_err() {
+    if file.write_all(compressed).is_err() {
         drop(file);
         let _ = std::fs::remove_file(&target);
         return Err("无法保存生成的图片".into());
@@ -328,6 +372,27 @@ fn save_compressed(
         },
         directory,
     ))
+}
+
+#[tauri::command]
+pub async fn content_import_pasted_article_image(
+    app: tauri::AppHandle,
+    root: String,
+    encoded: String,
+    context: Option<crate::media_name::MediaContext>,
+) -> Result<crate::content::MediaFile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = crate::workspace::root(&root)?;
+        let bytes = decode_pasted_image(&encoded)?;
+        let compressed = compress_screenshot(&bytes)?;
+        let (media, dir) = save_encoded(&root, &compressed, "png", context.as_ref())?;
+        app.asset_protocol_scope()
+            .allow_directory(&dir, false)
+            .map_err(|e| e.to_string())?;
+        Ok(media)
+    })
+    .await
+    .map_err(|e| format!("粘贴图片失败：{e}"))?
 }
 
 #[tauri::command]
@@ -370,6 +435,54 @@ fn decode_pasted_image(encoded: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn download_cover(url: &str) -> Result<Vec<u8>, String> {
+    let url = reqwest::Url::parse(url.trim()).map_err(|_| "链接格式不正确")?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("请使用 http 或 https 链接".into());
+    }
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .build()
+        .map_err(|_| "无法下载图片，请检查链接后重试")?;
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|_| "无法下载图片，请检查链接后重试")?
+        .error_for_status()
+        .map_err(|_| "无法下载图片，请检查链接后重试")?;
+    const MAX_IMAGE: u64 = 45 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    response
+        .take(MAX_IMAGE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "无法下载图片，请检查链接后重试")?;
+    if bytes.len() as u64 > MAX_IMAGE {
+        return Err("图片超过 45 MB".into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn content_import_cover_url(
+    app: tauri::AppHandle,
+    root: String,
+    url: String,
+    context: Option<crate::media_name::MediaContext>,
+) -> Result<crate::content::MediaFile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = crate::workspace::root(&root)?;
+        let bytes = download_cover(&url)?;
+        let (media, dir) = save_compressed(&root, &bytes, context.as_ref())?;
+        app.asset_protocol_scope()
+            .allow_directory(&dir, false)
+            .map_err(|e| e.to_string())?;
+        Ok(media)
+    })
+    .await
+    .map_err(|e| format!("导入图片失败：{e}"))?
+}
+
 #[tauri::command]
 pub async fn content_import_pasted_image(
     app: tauri::AppHandle,
@@ -393,6 +506,36 @@ pub async fn content_import_pasted_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cover_url_downloads_an_image_and_rejects_invalid_links() {
+        use std::io::Write;
+        assert!(download_cover("file:///tmp/image.png").is_err());
+        assert!(download_cover("not a url").is_err());
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = png.into_inner();
+        let expected = bytes.clone();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 2048];
+            let _ = stream.read(&mut request).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            )
+            .unwrap();
+            stream.write_all(&bytes).unwrap();
+        });
+        let downloaded = download_cover(&format!("http://{address}/cover")).unwrap();
+        server.join().unwrap();
+        assert_eq!(downloaded, expected);
+        assert_eq!(compress(&downloaded).unwrap().1, "jpg");
+    }
     #[test]
     fn reference_uses_edits_endpoint_and_multipart() {
         let provider = Provider {
@@ -518,6 +661,56 @@ mod tests {
             80
         );
         assert!(compress(b"not an image").is_err());
+    }
+
+    #[test]
+    fn pasted_screenshot_is_compressed_losslessly_and_named_for_article() {
+        use image::{
+            codecs::png::{CompressionType, FilterType, PngEncoder},
+            ImageEncoder, Rgba, RgbaImage,
+        };
+        let original = RgbaImage::from_fn(128, 128, |x, y| {
+            if (x / 8 + y / 8) % 2 == 0 {
+                Rgba([0, 0, 0, 255])
+            } else {
+                Rgba([255, 255, 255, 180])
+            }
+        });
+        let mut raw_png = Vec::new();
+        PngEncoder::new_with_quality(
+            &mut raw_png,
+            CompressionType::Uncompressed,
+            FilterType::NoFilter,
+        )
+        .write_image(original.as_raw(), 128, 128, image::ExtendedColorType::Rgba8)
+        .unwrap();
+        let compressed = compress_screenshot(&raw_png).unwrap();
+        assert!(compressed.len() < raw_png.len());
+        assert_eq!(
+            image::load_from_memory(&compressed).unwrap().to_rgba8(),
+            original
+        );
+        let root = std::env::temp_dir().join(format!(
+            "seabird-screenshot-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let context = crate::media_name::MediaContext {
+            kind: "article".into(),
+            id: Some(42),
+            title: Some("测试文章".into()),
+        };
+        let (media, dir) = save_encoded(&root, &compressed, "png", Some(&context)).unwrap();
+        assert!(media.name.contains("文章42-测试文章"));
+        assert!(media.name.ends_with(".png"));
+        assert_eq!(Path::new(&media.path).parent(), Some(dir.as_path()));
+        assert_eq!(image::open(&media.path).unwrap().to_rgba8(), original);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -228,6 +228,13 @@ function App() {
     if (!desktop) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    listen('external-window-error', () => setNotice(t('无法在浏览器中打开，请检查默认浏览器设置。'))).then(cleanup => { if (disposed) cleanup(); else unlisten = cleanup; });
+    return () => { disposed = true; unlisten?.(); };
+  }, [desktop, t]);
+  useEffect(() => {
+    if (!desktop) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
     listen<AgentEvent>('agent-event', event => {
       const data = event.payload;
       if (data.run_id !== activeRun.current) return;

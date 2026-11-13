@@ -5,6 +5,7 @@ mod bridge;
 mod cli;
 mod content;
 mod cover_reference;
+mod external_window;
 mod image_generation;
 mod interactive;
 mod media_name;
@@ -868,6 +869,16 @@ pub fn run() {
         .manage(AgentProcesses::default())
         .manage(interactive::Processes::default())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .on_new_window(move |url, _| {
+                    external_window::open(&handle, url);
+                    tauri::webview::NewWindowResponse::Deny
+                })
+                .build()?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             default_workspace,
             setup_agents,
@@ -911,6 +922,8 @@ pub fn run() {
             content::content_delete,
             image_generation::content_import_generated_image,
             image_generation::content_import_pasted_image,
+            image_generation::content_import_pasted_article_image,
+            image_generation::content_import_cover_url,
             cover_reference::prepare_cover_reference,
             cover_reference::remove_cover_reference,
             content::content_import_media,

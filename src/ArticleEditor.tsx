@@ -6,13 +6,15 @@ import { Heading2, Heading3, ImagePlus, Sparkles, Video } from 'lucide-react';
 import { articleHtml, articleMarkdown, articleMediaLink, mediaFileUrl } from './articleFormat';
 import { copyFormattedArticle } from './articleClipboard';
 import { useTransientMessage } from './useTransientMessage';
+import { clipboardImage, imageBase64 } from './pastedCover';
 
 type MediaFile = { path: string; name: string; kind: 'image' | 'video' };
-type Props = { root: string; desktop: boolean; articleId: number; title: string; body: string; preview: boolean; onTitle: (value: string) => void; onBody: (value: string) => void; onBusy: (busy: boolean) => void; onMessage: (value: string) => void; onError: (value: string) => void; onOpenLink: (url: string) => void; isCurrent: () => boolean; onEditSelection: (selection: { start: number; end: number; text: string }, body: string) => void };
+type Props = { root: string; desktop: boolean; busy: boolean; articleId: number; title: string; body: string; preview: boolean; onTitle: (value: string) => void; onBody: (value: string) => void; onBusy: (busy: boolean) => void; onMessage: (value: string) => void; onError: (value: string) => void; onOpenLink: (url: string) => void; isCurrent: () => boolean; onEditSelection: (selection: { start: number; end: number; text: string }, body: string) => void };
 
-export default function ArticleEditor({ root, desktop, articleId, title, body, preview, onTitle, onBody, onBusy, onMessage, onError, onOpenLink, isCurrent, onEditSelection }: Props) {
+export default function ArticleEditor({ root, desktop, busy, articleId, title, body, preview, onTitle, onBody, onBusy, onMessage, onError, onOpenLink, isCurrent, onEditSelection }: Props) {
   const { t, tError } = useI18n();
   const input = useRef<HTMLTextAreaElement>(null);
+  const pastingImage = useRef(false);
   const currentBody = useRef(body);
   currentBody.current = body;
   const [hasSelection, setHasSelection] = useState(false);
@@ -69,6 +71,29 @@ export default function ArticleEditor({ root, desktop, articleId, title, body, p
     } catch (error) { onError(t("添加文件失败：{0}", tError(error))); }
     finally { onBusy(false); }
   };
+  const pasteImage = async (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const file = clipboardImage(event.clipboardData);
+    if (!file) return;
+    event.preventDefault();
+    if (!desktop) { onError(t("请在桌面应用中添加图片和视频。")); return; }
+    if (busy || pastingImage.current) { onError(t("正在处理，请稍后再粘贴图片。")); return; }
+    if (file.size > 45 * 1024 * 1024) { onError(t("图片超过 45 MB，请选择较小的图片。")); return; }
+    const range = { start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd };
+    const originalBody = currentBody.current;
+    pastingImage.current = true; onBusy(true);
+    try {
+      const encoded = await imageBase64(file);
+      if (!isCurrent()) return;
+      if (currentBody.current !== originalBody) { onError(t("文章内容已改变，请重新选择插入位置。")); return; }
+      const media = await invoke<MediaFile>('content_import_pasted_article_image', { root, encoded, context: { kind: 'article', id: articleId, title } });
+      if (!isCurrent()) { onError(t("文件已导入，但文章已切换，请重新插入。")); return; }
+      if (currentBody.current !== originalBody) { onError(t("图片已保存，但文章内容已改变，请重新粘贴。")); return; }
+      const label = media.name.replace(/[\r\n]+/g, ' ').replace(/[\[\]\\]/g, '\\$&');
+      insert(`![${label}](<${mediaFileUrl(media.path)}>)`, range, true);
+      onMessage(t("图片已添加，请保存文章"));
+    } catch (error) { onError(t("粘贴图片失败：{0}", tError(error))); }
+    finally { pastingImage.current = false; onBusy(false); }
+  };
   const copy = async (format: 'formatted' | 'markdown' | 'html') => {
     try {
       if (format === 'formatted') await copyFormattedArticle(articleHtml(title, body));
@@ -100,6 +125,6 @@ export default function ArticleEditor({ root, desktop, articleId, title, body, p
       <div className="article-media-picker-controls"><input autoFocus type="url" aria-label={mediaPicker.kind === 'image' ? t("图片链接") : t("视频链接")} placeholder="https://" value={mediaUrl} onChange={event => { setMediaUrl(event.target.value); setMediaError(''); }}/><button type="submit" className="content-primary">{t("插入链接")}</button><button type="button" className="content-soft" onClick={() => void importFile()}>{t("选择本地文件")}</button></div>
       {mediaPicker.kind === 'video' && <p>{t("请输入视频文件直链，例如 MP4 链接。")}</p>}{mediaError && <p className="article-media-picker-error" role="alert">{mediaError}</p>}
     </form>}
-    {preview ? <div className="article-preview" onClick={e => { const link = (e.target as HTMLElement).closest('a'); if (!link) return; e.preventDefault(); const href = link.getAttribute('href') || ''; if (/^https?:\/\//i.test(href)) onOpenLink(href); }} dangerouslySetInnerHTML={{ __html: articleHtml('', body, previewFile) }}/> : <textarea ref={input} className="content-body-input" aria-label={t("文章正文")} placeholder={t("写下你的想法……")} value={body} onSelect={e => setHasSelection(e.currentTarget.selectionStart !== e.currentTarget.selectionEnd)} onChange={e => onBody(e.target.value)}/>}
+    {preview ? <div className="article-preview" onClick={e => { const link = (e.target as HTMLElement).closest('a'); if (!link) return; e.preventDefault(); const href = link.getAttribute('href') || ''; if (/^https?:\/\//i.test(href)) onOpenLink(href); }} dangerouslySetInnerHTML={{ __html: articleHtml('', body, previewFile) }}/> : <textarea ref={input} className="content-body-input" aria-label={t("文章正文")} placeholder={t("写下你的想法……")} value={body} onPaste={event => void pasteImage(event)} onSelect={e => setHasSelection(e.currentTarget.selectionStart !== e.currentTarget.selectionEnd)} onChange={e => onBody(e.target.value)}/>}
   </>;
 }

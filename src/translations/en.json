@@ -1,4 +1,10 @@
 {
+  "正在处理，请稍后再粘贴图片。": "Please wait before pasting another image.",
+  "图片已保存，但文章内容已改变，请重新粘贴。": "The image was saved, but the article changed. Paste it again.",
+  "图片已添加，请保存文章": "Image added. Save the article.",
+  "无法在浏览器中打开，请检查默认浏览器设置。": "Could not open in the browser. Check your default browser settings.",
+  "封面图片链接": "Cover image URL",
+  "输入图片链接": "Enter an image URL",
   "粘贴封面图片": "Paste a cover image",
   "点击这里粘贴图片": "Click here to paste an image",
   "剪贴板中没有图片，请先复制图片。": "No image on the clipboard. Copy an image first.",
