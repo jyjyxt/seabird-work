@@ -10,6 +10,7 @@ mod image_generation;
 mod interactive;
 mod media_name;
 mod setup;
+mod wechat;
 mod workspace;
 
 pub fn run_setup(workspace: Option<&str>) -> Result<(String, bool), String> {
@@ -924,6 +925,7 @@ pub fn run() {
             image_generation::content_import_pasted_image,
             image_generation::content_import_pasted_article_image,
             image_generation::content_import_cover_url,
+            wechat::content_publish_wechat_draft,
             cover_reference::prepare_cover_reference,
             cover_reference::remove_cover_reference,
             content::content_import_media,

@@ -566,5 +566,14 @@
   "没有收到生成图片的文件路径，请重试。": "The generated image path was not returned. Please try again.",
   "封面已保存到文章": "Cover saved to article",
   "封面已保存，但备份失败：{0}": "Cover saved, but backup failed: {0}",
-  "封面未能保存：{0}": "Could not save the cover: {0}"
+  "封面未能保存：{0}": "Could not save the cover: {0}",
+  "第一版仅支持微信公众号": "The first version supports WeChat Official Accounts only",
+  "已发送到微信公众号；其他平台暂不支持": "Sent to WeChat Official Accounts; other platforms are not supported yet",
+  "请在桌面应用中发送到公众号": "Send to WeChat Official Accounts from the desktop app",
+  "请先保存文章，再发送到公众号": "Save the article before sending it to WeChat Official Accounts",
+  "请先添加文章封面，再发送到公众号": "Add an article cover before sending it to WeChat Official Accounts",
+  "发送到草稿箱": "Send to draft box",
+  "发送中…": "Sending…",
+  "发布失败：{0}": "Publish failed: {0}",
+  "已保存到公众号草稿箱：{0}": "Saved to WeChat Official Account drafts: {0}"
 }

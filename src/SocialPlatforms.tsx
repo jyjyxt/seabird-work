@@ -23,7 +23,7 @@ import { useTransientMessage } from './useTransientMessage';
 
 type Kind = 'article' | 'image' | 'video';
 type Platform = { id: number; name: string; image_url: string; url: string; types: Kind[]; enabled?: boolean };
-type Props = { desktop: boolean; mode: 'settings' | 'article'; onLookup?: (url: string) => Promise<{ name: string; image_url: string }>; onStopLookup?: () => void; onSettings?: () => void };
+type Props = { desktop: boolean; mode: 'settings' | 'article'; onLookup?: (url: string) => Promise<{ name: string; image_url: string }>; onStopLookup?: () => void; onSettings?: () => void; onPublish?: (platforms: Platform[]) => Promise<string | void> };
 const previewKey = 'seabird-social-platforms-preview';
 const previewDefaults: Platform[] = [
   { id: 1, name: '微信公众号', image_url: 'https://mp.weixin.qq.com/favicon.ico', url: 'https://mp.weixin.qq.com/', types: ['article'] },
@@ -72,7 +72,7 @@ function Icon({ platform }: { platform: Platform }) {
   return <span className="social-icon">{failed ? platform.name.slice(0, 1) : <img src={bundledIcons[platform.image_url] || platform.image_url} alt="" onError={() => setFailed(true)}/>}</span>;
 }
 
-export default function SocialPlatforms({ desktop, mode, onLookup, onStopLookup, onSettings }: Props) {
+export default function SocialPlatforms({ desktop, mode, onLookup, onStopLookup, onSettings, onPublish }: Props) {
   const { t, tError, language } = useI18n();
   const displayName = (item: Platform) => previewDefaults.some(p => p.name === item.name && p.image_url === item.image_url) ? t(item.name) : item.name;
   const kinds: { value: Kind; label: string }[] = [{ value: 'article', label: language === 'zh' ? '文章' : t('文章类型') }, { value: 'image', label: t('图片') }, { value: 'video', label: t('视频') }];
@@ -84,6 +84,13 @@ export default function SocialPlatforms({ desktop, mode, onLookup, onStopLookup,
   const [showDetails, setShowDetails] = useState(false);
   const [feedback, setFeedback] = useTransientMessage();
   const [error, setError] = useTransientMessage();
+  const publish = async () => {
+    if (!onPublish || !selected.length || busy) return;
+    setBusy(true); setError(''); setFeedback('');
+    try { const result = await onPublish(articlePlatforms.filter(item => selected.includes(item.id))); if (result) setFeedback(result); }
+    catch (e) { setError(t("发布失败：{0}", tError(e))); }
+    finally { setBusy(false); }
+  };
   const load = async () => {
     if (!desktop && localStorage.getItem(previewKey) === null) {
       localStorage.setItem(previewKey, JSON.stringify(previewDefaults));
@@ -165,7 +172,7 @@ export default function SocialPlatforms({ desktop, mode, onLookup, onStopLookup,
   return <section className={`social-platforms${mode === 'settings' ? ' social-platforms-settings' : ''}`} aria-label={t("发布平台")}>
     {mode === 'article' ? <><div className="content-aside-title"><ExternalLink size={15}/><b>{t("发布平台")}</b><button type="button" className="social-select-all" disabled={!articlePlatforms.length || busy} onClick={() => setSelected(allArticleSelected ? [] : articlePlatforms.map(item => item.id))}>{allArticleSelected ? t("取消全选") : t("全选")}</button><button type="button" className="social-manage" onClick={onSettings}><Settings2 size={13}/> {t("设置")}</button></div>
       {articlePlatforms.length ? <div className="social-options">{articlePlatforms.map(item => <label className="social-option" key={item.id} title={displayName(item)}><input type="checkbox" aria-label={displayName(item)} checked={selected.includes(item.id)} onChange={e => setSelected(current => e.target.checked ? [...current, item.id] : current.filter(id => id !== item.id))}/><Icon platform={item}/>{selected.includes(item.id) && <span className="social-check" aria-hidden="true"><Check size={9} strokeWidth={3}/></span>}</label>)}</div> : <p>{t("没有启用适用于文章的平台，请前往设置选择。")}</p>}
-      <button type="button" className="content-primary social-publish" disabled>{t("发布（暂不可用）")}</button>
+      <button type="button" className="content-primary social-publish" disabled={!selected.length || busy || !onPublish} onClick={() => void publish()}>{busy ? t("发送中…") : t("发送到草稿箱")}</button>
     </> : <>
       <div className="section-head"><div><h2>{t("发布平台")}</h2><p>{t("勾选需要显示在发布页面的平台。")}</p></div><button type="button" className="social-select-all" disabled={!platforms.length || busy || lookingUp || !!form} onClick={() => void setEnabled(platforms, !allEnabled)}>{allEnabled ? t("取消全选") : t("全选")}</button></div>
       <div className="social-admin-list">{platforms.map(item => <div className="social-admin-row" key={item.id}><label title={t("{0}（{1}）", displayName(item), kinds.filter(k => item.types.includes(k.value)).map(k => k.label).join(t("、")))}><input type="checkbox" aria-label={t("显示 {0}", displayName(item))} checked={item.enabled !== false} disabled={busy || lookingUp || !!form} onChange={e => void setEnabled([item], e.target.checked)}/><Icon platform={item}/><b>{displayName(item)}</b></label><button type="button" aria-label={t("编辑平台 {0}", displayName(item))} title={t("编辑")} disabled={busy || lookingUp} onClick={() => { setShowDetails(true); setForm({ ...item, types: [...item.types] }); setError(''); setFeedback(''); }}><Pencil size={13}/></button></div>)}</div>
