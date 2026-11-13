@@ -7,6 +7,7 @@ import { articleHtml, articleMarkdown, articleMediaLink, mediaFileUrl } from './
 import { copyFormattedArticle } from './articleClipboard';
 import { useTransientMessage } from './useTransientMessage';
 import { clipboardImage, imageBase64 } from './pastedCover';
+import FindReplace from './FindReplace';
 
 type MediaFile = { path: string; name: string; kind: 'image' | 'video' };
 type Props = { root: string; desktop: boolean; busy: boolean; articleId: number; title: string; body: string; preview: boolean; onTitle: (value: string) => void; onBody: (value: string) => void; onBusy: (busy: boolean) => void; onMessage: (value: string) => void; onError: (value: string) => void; onOpenLink: (url: string) => void; isCurrent: () => boolean; onEditSelection: (selection: { start: number; end: number; text: string }, body: string) => void };
@@ -120,6 +121,7 @@ export default function ArticleEditor({ root, desktop, busy, articleId, title, b
       <button type="button" onClick={() => void copy('markdown')}>{t("复制 Markdown")}</button>
       <button type="button" onClick={() => void copy('html')}>{t("复制 HTML")}</button>
     </div>
+    {!preview && <FindReplace value={body} onChange={onBody} target={input} scope={t('文章正文')}/>}
     {!preview && mediaPicker && <form className="article-media-picker" onSubmit={event => { event.preventDefault(); insertMediaUrl(); }} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setMediaPicker(null); input.current?.focus(); } }}>
       <div className="article-media-picker-heading"><b>{mediaPicker.kind === 'image' ? t("插入图片") : t("插入视频")}</b><button type="button" className="content-link" onClick={() => { setMediaPicker(null); input.current?.focus(); }}>{t("取消")}</button></div>
       <div className="article-media-picker-controls"><input autoFocus type="url" aria-label={mediaPicker.kind === 'image' ? t("图片链接") : t("视频链接")} placeholder="https://" value={mediaUrl} onChange={event => { setMediaUrl(event.target.value); setMediaError(''); }}/><button type="submit" className="content-primary">{t("插入链接")}</button><button type="button" className="content-soft" onClick={() => void importFile()}>{t("选择本地文件")}</button></div>
