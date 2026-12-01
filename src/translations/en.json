@@ -599,5 +599,15 @@
   "例如：即刻、个人博客": "e.g., Substack, Personal Blog",
   "链接地址（可选）": "URL (optional)",
   "从链接获取名称和 Logo": "Fetch name & logo from URL",
-  "Logo 地址（可选）": "Logo URL (optional)"
+  "Logo 地址（可选）": "Logo URL (optional)",
+  "Agent 未获取到平台名称，请补充后保存。": "The agent couldn't find the platform name. Enter it before saving.",
+  "已添加平台“{0}”。": "Added platform “{0}”.",
+  "平台链接": "Platform URL",
+  "提交链接后，由 Agent 自动补充名称、Logo 和写作风格。": "Submit a URL and the agent will fill in the name, logo, and writing style.",
+  "Agent 正在补充信息…": "Agent is filling in details…",
+  "由 Agent 补充信息": "Fill in with agent",
+  "排序已保存，但备份失败：{0}": "Order saved, but backup failed: {0}",
+  "保存排序失败：{0}": "Couldn't save order: {0}",
+  "勾选文章写作时支持的风格平台，拖动卡片可调整顺序。": "Select the style platforms supported when writing articles. Drag cards to reorder.",
+  "拖动排序": "Drag to reorder"
 }

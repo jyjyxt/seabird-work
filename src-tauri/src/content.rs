@@ -143,11 +143,18 @@ fn init(conn: &Connection) -> Result<(), String> {
     migrate_columns(
         conn,
         "social_platforms",
-        &[(
-            "style_guide",
-            "ALTER TABLE social_platforms ADD COLUMN style_guide TEXT NOT NULL DEFAULT ''",
-            "平台风格说明迁移失败",
-        )],
+        &[
+            (
+                "style_guide",
+                "ALTER TABLE social_platforms ADD COLUMN style_guide TEXT NOT NULL DEFAULT ''",
+                "平台风格说明迁移失败",
+            ),
+            (
+                "sort_order",
+                "ALTER TABLE social_platforms ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+                "平台排序字段迁移失败",
+            ),
+        ],
     )?;
     migrate_columns(
         conn,
@@ -722,7 +729,7 @@ fn platform_enabled_by_default() -> bool {
 
 fn load_platforms(conn: &Connection) -> Result<Vec<SocialPlatform>, String> {
     init(conn)?;
-    let mut stmt = conn.prepare("SELECT id,name,image_url,url,types,NOT EXISTS(SELECT 1 FROM social_platform_disabled WHERE platform_id=social_platforms.id),style_guide FROM social_platforms ORDER BY name COLLATE NOCASE,id").map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare("SELECT id,name,image_url,url,types,NOT EXISTS(SELECT 1 FROM social_platform_disabled WHERE platform_id=social_platforms.id),style_guide FROM social_platforms ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order, name COLLATE NOCASE, id").map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |row| {
             Ok((
@@ -796,9 +803,17 @@ fn save_platform(conn: &Connection, item: &SocialPlatform) -> Result<i64, String
     }
     let types = serde_json::to_string(&item.types).map_err(|e| e.to_string())?;
     if item.id == 0 {
+        let max_order: i64 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(sort_order), 0) FROM social_platforms",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let next_order = if max_order > 0 { max_order + 1 } else { 0 };
         conn.execute(
-            "INSERT INTO social_platforms(name,image_url,url,types,style_guide) VALUES(?1,?2,?3,?4,?5)",
-            params![name, image_url, url, types, style_guide],
+            "INSERT INTO social_platforms(name,image_url,url,types,style_guide,sort_order) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![name, image_url, url, types, style_guide, next_order],
         )
         .map_err(|e| e.to_string())?;
         Ok(conn.last_insert_rowid())
@@ -1130,6 +1145,43 @@ pub fn social_platforms_set_enabled(
 ) -> Result<Option<String>, String> {
     let conn = crate::database(&app)?;
     set_platforms_enabled(&conn, &ids, enabled)?;
+    Ok(crate::backup_database(&app, &conn, true, false).err())
+}
+
+fn reorder_platforms(conn: &Connection, ids: &[i64]) -> Result<(), String> {
+    init(conn)?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut seen = std::collections::HashSet::with_capacity(ids.len());
+    for id in ids {
+        if !seen.insert(*id) {
+            return Err("平台排序包含重复项".into());
+        }
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    for (index, id) in ids.iter().enumerate() {
+        let updated = tx
+            .execute(
+                "UPDATE social_platforms SET sort_order=?1 WHERE id=?2",
+                params![(index + 1) as i64, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if updated == 0 {
+            return Err("平台不存在，请刷新后重试".into());
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn social_platforms_reorder(
+    app: tauri::AppHandle,
+    ids: Vec<i64>,
+) -> Result<Option<String>, String> {
+    let conn = crate::database(&app)?;
+    reorder_platforms(&conn, &ids)?;
     Ok(crate::backup_database(&app, &conn, true, false).err())
 }
 
@@ -1917,6 +1969,33 @@ mod tests {
         let minimal_id = save_platform(&conn, &minimal).unwrap();
         assert!(minimal_id > id);
         assert!(save_platform(&conn, &minimal).is_err());
+
+        reorder_platforms(&conn, &[minimal_id, id]).unwrap();
+        let reordered = load_platforms(&conn).unwrap();
+        assert_eq!(reordered.iter().map(|item| item.id).collect::<Vec<_>>(), vec![minimal_id, id]);
+        assert!(reorder_platforms(&conn, &[id, id]).is_err());
+
+        let third_id = save_platform(
+            &conn,
+            &SocialPlatform {
+                id: 0,
+                name: "A 排在最后".into(),
+                image_url: String::new(),
+                url: String::new(),
+                types: vec!["article".into()],
+                enabled: true,
+                style_guide: String::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            load_platforms(&conn)
+                .unwrap()
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            vec![minimal_id, id, third_id]
+        );
     }
 
     #[test]

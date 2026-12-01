@@ -929,6 +929,7 @@ pub fn run() {
             content::social_platform_save,
             content::social_platform_set_enabled,
             content::social_platforms_set_enabled,
+            content::social_platforms_reorder,
             content::social_platform_delete,
             content::publication_list,
             content::publication_save,

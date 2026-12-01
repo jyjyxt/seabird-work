@@ -51,6 +51,8 @@
     "写作风格说明过长": "Writing style guide is too long",
     "平台不存在，请重新打开": "Platform not found. Reopen it",
     "平台不存在": "Platform not found",
+    "平台不存在，请刷新后重试": "Platform not found. Refresh and try again",
+    "平台排序包含重复项": "Platform order contains duplicate items",
     "请选择有效的发布时间": "Choose a valid publication time",
     "请选择有效的日期和时间。": "Choose a valid date and time.",
     "发布记录不存在": "Publication record not found",
