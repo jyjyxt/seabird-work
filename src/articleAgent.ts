@@ -12,6 +12,7 @@ export type ArticleTarget = {
 };
 export type AgentContext = { text: string; article?: ArticleTarget; cover?: { root: string; id: number; title: string; original: Article['cover']; canApply: () => boolean; referenceImages?: string[] } };
 export type ArticleEdit = { body: string; title?: string };
+export type ArticleApplyResult = { error: string | null; saved: boolean };
 
 export function parseArticleEdit(text: string): { text: string; edit: ArticleEdit | null } {
   const match = text.match(/(?:^|\n)```seabird-edit\s*\n([\s\S]*?)\n```[ \t]*(?=\n|$)/);

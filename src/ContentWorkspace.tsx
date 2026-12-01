@@ -11,7 +11,7 @@ import MediaLibrary from './MediaLibrary';
 import { MediaPickerDialog } from './MediaDialogs';
 import SocialPlatforms, { loadSocialPlatforms, type SocialPlatform } from './SocialPlatforms';
 import { canAutoSaveArticle, isSavedArticle, mergeExternalCover, mergeSavedArticle, startArticleAutoSave, type Article } from './articleAutoSave';
-import { applyArticleEdit, findArticleForSuggestion, resolveArticleSelection, undoArticleEdit, type AgentContext, type ArticleEdit, type ArticleTarget } from './articleAgent';
+import { applyArticleEdit, findArticleForSuggestion, resolveArticleSelection, undoArticleEdit, type AgentContext, type ArticleApplyResult, type ArticleEdit, type ArticleTarget } from './articleAgent';
 import { useTransientMessage } from './useTransientMessage';
 import { clipboardImage, imageBase64 } from './pastedCover';
 import { articleImages } from './articleFormat';
@@ -25,7 +25,8 @@ type ArticleUndo = { root: string; editor: string; before: Article; after: Artic
 type ContentTag = { kind: 'article' | 'material'; name: string; count: number };
 type ContentData = { materials: Material[]; articles: Article[]; tags: ContentTag[] };
 type SaveResult = { id: number; backup_warning: string | null };
-type Props = { view: string; root: string; desktop: boolean; agentRunning: boolean; agentSetupNeeded: boolean; onAgentSettings: () => void; onReferenceMaterials: (materials: { id: number; title: string }[]) => boolean; onNavigate: (view: ContentView) => void; onDirty: (dirty: boolean) => void; onBusy: (busy: boolean) => void; onAgent: (prompt: string, context?: () => AgentContext, selectedText?: string, prefill?: boolean, newSession?: boolean, contextTitle?: () => string) => boolean; onArticleContext: (context: (() => AgentContext) | null, title?: string) => void; onArticleApply: (apply: ((target: ArticleTarget, edit: ArticleEdit, onUndo: () => void) => string | null) | null) => void; onDraftSaved: (root: string, editor: string, id: number) => void };
+type Props = { view: string; root: string; desktop: boolean; agentRunning: boolean; agentSetupNeeded: boolean; onAgentSettings: () => void; onReferenceMaterials: (materials: { id: number; title: string }[]) => boolean; onNavigate: (view: ContentView) => void; onDirty: (dirty: boolean) => void; onBusy: (busy: boolean) => void; onAgent: (prompt: string, context?: () => AgentContext, selectedText?: string, prefill?: boolean, newSession?: boolean, contextTitle?: () => string) => boolean; onArticleContext: (context: (() => AgentContext) | null, title?: string) => void; onArticleApply: (apply: ((target: ArticleTarget, edit: ArticleEdit, onUndo: () => void) => Promise<ArticleApplyResult>) | null) => void; onDraftSaved: (root: string, editor: string, id: number) => void };
+type StoredArticle = { id: number; backup_warning: string | null; confirmed: boolean; loaded: boolean };
 const emptyArticle = (material_ids: number[] = []): Article => ({ id: 0, title: '', body: '', tags: '', versions: {}, material_ids, cover: null, updated_at: '' });
 const readVersion = (article: Article, platform: string) => platform === 'original' ? { title: article.title, body: article.body } : (article.versions?.[platform] || { title: '', body: '' });
 const writeVersion = (article: Article, platform: string, patch: Partial<{ title: string; body: string }>): Article => {
@@ -159,6 +160,7 @@ export default function ContentWorkspace({ view, root, desktop, agentRunning, ag
   const refreshAfterAgentRef = React.useRef(false);
   if (agentRunning) refreshAfterAgentRef.current = true;
   React.useLayoutEffect(() => { if (!refreshingAfterAgent) refreshAfterAgentRef.current = false; }, [refreshingAfterAgent]);
+  const commitArticleRef = React.useRef<(item: Article, workspace: string, editor: string, epoch: number, keepUndo: boolean) => Promise<StoredArticle | null>>(async () => null);
   const [autoSaved, setAutoSaved] = useState(false);
   const [autoSavedAt, setAutoSavedAt] = useState(0);
   const [saveClock, setSaveClock] = useState(0);
@@ -219,37 +221,86 @@ export default function ContentWorkspace({ view, root, desktop, agentRunning, ag
     onArticleContext(view === 'articles' && article ? () => articleContext() : null, platform === 'original' ? label : `${label} · ${platform}`);
     return () => onArticleContext(null);
   }, [view, article, platform, socialPlatforms, root, editorIdentity, language, onArticleContext]);
-  useEffect(() => {
-    onArticleApply((target, edit, onUndo) => {
-      const current = liveEditor.current;
-      if (savingRef.current || autoSavingRef.current) return t('正在保存文章，请完成后再应用修改。');
-      if (current.root !== target.root) return t('请先切换到生成建议时的工作目录。');
-      const original = findArticleForSuggestion(target, current.article, articleEditor.current, latestData.current.articles, parkedArticles.current.get(target.editor));
-      if (!original) return loadingRef.current ? t('正在读取文章，请稍后再试。') : t('找不到原文章，可能已被删除。');
-      const currentVersion = readVersion(original, target.platform);
-      const updated = applyArticleEdit(target, currentVersion, edit);
-      if (!updated) return target.selection ? t('选中文字已变化或出现多次，请重新选中并请求修改。') : t('文章内容已变化，请重新请求修改。');
-      if (original !== current.article) {
-        if (current.article && JSON.stringify(current.article) !== articleSnapshot.current && !window.confirm(t('当前文章有未保存的修改，切换文章将丢失这些修改，确定继续吗？'))) return t('已取消切换文章。');
-        if (current.article && articleEditor.current && parkedArticles.current.has(articleEditor.current)) parkedArticles.current.set(articleEditor.current, JSON.parse(articleSnapshot.current));
-        editorEpoch.current++;
-        articleEditor.current = target.editor;
-        articleSnapshot.current = JSON.stringify(original);
-        autoSavePaused.current = false;
-        setAutoSaved(false);
-        setArticleEditing(original.id === 0);
+  const rejected = (error: string): ArticleApplyResult => ({ error, saved: false });
+  const applyArticle = async (target: ArticleTarget, edit: ArticleEdit, onUndo: () => void): Promise<ArticleApplyResult> => {
+    const current = liveEditor.current;
+    if (savingRef.current || autoSavingRef.current) return rejected(t('正在保存文章，请完成后再应用修改。'));
+    if (agentRunning) return rejected(t('Agent 正在执行任务，请结束后再试。'));
+    if (refreshAfterAgentRef.current) return rejected(t('正在读取文章，请稍后再试。'));
+    if (current.root !== target.root) return rejected(t('请先切换到生成建议时的工作目录。'));
+    const original = findArticleForSuggestion(target, current.article, articleEditor.current, latestData.current.articles, parkedArticles.current.get(target.editor));
+    if (!original) return rejected(loadingRef.current ? t('正在读取文章，请稍后再试。') : t('找不到原文章，可能已被删除。'));
+    const currentVersion = readVersion(original, target.platform);
+    const updated = applyArticleEdit(target, currentVersion, edit);
+    if (!updated) return rejected(target.selection ? t('选中文字已变化或出现多次，请重新选中并请求修改。') : t('文章内容已变化，请重新请求修改。'));
+    if (original !== current.article) {
+      if (current.article && JSON.stringify(current.article) !== articleSnapshot.current && !window.confirm(t('当前文章有未保存的修改，切换文章将丢失这些修改，确定继续吗？'))) return rejected(t('已取消切换文章。'));
+      if (current.article && articleEditor.current && parkedArticles.current.has(articleEditor.current)) parkedArticles.current.set(articleEditor.current, JSON.parse(articleSnapshot.current));
+      editorEpoch.current++;
+      articleEditor.current = target.editor;
+      articleSnapshot.current = JSON.stringify(original);
+      autoSavePaused.current = false;
+      setAutoSaved(false);
+      setArticleEditing(original.id === 0);
+    }
+    const next = writeVersion(original, target.platform, updated);
+    const saveRoot = current.root;
+    const savedEditor = articleEditor.current;
+    const generation = editorEpoch.current;
+    setArticleUndo({ root: saveRoot, editor: savedEditor, before: original, after: next, onUndo });
+    liveEditor.current.article = next;
+    liveEditor.current.platform = target.platform;
+    setPlatform(target.platform);
+    setArticle(next);
+    setError('');
+    onNavigate('articles');
+    if (!next.title.trim()) {
+      setArticleEditing(true);
+      setMessage(t("修改已应用，请输入标题后保存"));
+      return { error: null, saved: false };
+    }
+    const stillHere = () => activeRoot.current === saveRoot && editorEpoch.current === generation;
+    const appliedStillShowing = () => JSON.stringify(liveEditor.current.article) === JSON.stringify(next);
+    savingRef.current = true; setSaving(true);
+    try {
+      let stored: StoredArticle | null = null;
+      try {
+        stored = await commitArticleRef.current(next, saveRoot, savedEditor, generation, true);
+      } catch (e) {
+        const detail = String(e);
+        if (!detail.includes('已被修改') || !next.id || !stillHere() || !appliedStillShowing()) throw e;
+        const fresh = await load();
+        if (!stillHere() || !appliedStillShowing()) return { error: null, saved: false };
+        const latest = fresh?.articles.find(x => x.id === next.id);
+        if (!latest) throw e;
+        articleSnapshot.current = JSON.stringify(latest);
+        stored = await commitArticleRef.current(next, saveRoot, savedEditor, generation, true);
       }
-      const next = writeVersion(original, target.platform, updated);
-      setArticleUndo({ root: current.root, editor: articleEditor.current, before: original, after: next, onUndo });
-      liveEditor.current.article = next;
-      liveEditor.current.platform = target.platform;
-      setPlatform(target.platform);
-      setArticle(next); setError(''); setMessage(t("修改已应用，请保存文章"));
-      onNavigate('articles');
-      return null;
-    });
+      if (!stillHere() || !stored) return { error: null, saved: false };
+      if (!stored.confirmed) {
+        if (stored.loaded) setError(t("文章已保存，但无法确认最新内容，请返回列表刷新查看。"));
+        return { error: null, saved: true };
+      }
+      if (stored.backup_warning) setError(t("已应用并保存，但备份失败：{0}", tError(stored.backup_warning)));
+      else setMessage(t("已应用并保存"));
+      return { error: null, saved: true };
+    } catch (e) {
+      if (!stillHere()) return { error: null, saved: false };
+      const detail = String(e);
+      autoSavePaused.current = true;
+      if (detail.includes('已被修改')) { await load(); setError(t("{0}。手动编辑仍保留在这里；可先复制内容，再返回列表打开最新版本。", tError(detail))); }
+      else setError(t("已应用，但保存失败：{0}", tError(detail)));
+      return { error: null, saved: false };
+    } finally {
+      savingRef.current = false; setSaving(false);
+    }
+  };
+  const applyArticleRef = React.useRef(applyArticle);
+  applyArticleRef.current = applyArticle;
+  useEffect(() => {
+    onArticleApply((target, edit, onUndo) => applyArticleRef.current(target, edit, onUndo));
     return () => onArticleApply(null);
-  }, [onArticleApply, onNavigate]);
+  }, [onArticleApply]);
   const closeState = React.useRef({ anyDirty, saving: saving || autoSaving });
   closeState.current = { anyDirty, saving: saving || autoSaving };
   useEffect(() => { onDirty(anyDirty); }, [anyDirty, onDirty]);
@@ -287,8 +338,10 @@ export default function ContentWorkspace({ view, root, desktop, agentRunning, ag
     if (!root) { refreshAfterAgentRef.current = false; return; }
     refreshAfterAgentRef.current = true; setRefreshingAfterAgent(true);
     const generation = editorEpoch.current;
+    const seenArticle = JSON.stringify(liveEditor.current.article);
     void load().then(fresh => {
       if (!fresh || activeRoot.current !== root || editorEpoch.current !== generation) return;
+      if (savingRef.current || autoSavingRef.current || JSON.stringify(liveEditor.current.article) !== seenArticle) return;
       const current = liveEditor.current.article;
       if (current?.id && articleSnapshot.current) {
         const latest = fresh.articles.find(a => a.id === current.id);
@@ -319,6 +372,22 @@ export default function ContentWorkspace({ view, root, desktop, agentRunning, ag
     else previous.articles = [saved as Article, ...previous.articles.filter(x => x.id !== id)];
     localStorage.setItem(previewKey(root), JSON.stringify(previous));
     return { id, backup_warning: null };
+  };
+  commitArticleRef.current = async (item, workspace, editor, epoch, keepUndo) => {
+    const result = await saveItem('article', item);
+    if (item.id === 0) onDraftSaved(workspace, editor, result.id);
+    const fresh = await load();
+    if (activeRoot.current !== workspace || editorEpoch.current !== epoch) return null;
+    const saved = fresh?.articles.find(x => x.id === result.id);
+    const next = saved || { ...item, id: result.id };
+    articleSnapshot.current = JSON.stringify(next);
+    liveEditor.current.article = next;
+    setArticle(next);
+    if (parkedArticles.current.has(editor)) parkedArticles.current.set(editor, next);
+    if (keepUndo) setArticleUndo(previous => previous && previous.root === workspace && previous.editor === editor ? { ...previous, after: next } : previous);
+    autoSavePaused.current = !saved;
+    setAutoSaved(false);
+    return { ...result, confirmed: !!saved, loaded: !!fresh };
   };
   const removeItem = async (kind: 'material' | 'article', id: number) => {
     const item = kind === 'material' ? data.materials.find(item => item.id === id) : data.articles.find(item => item.id === id);
@@ -357,12 +426,31 @@ export default function ContentWorkspace({ view, root, desktop, agentRunning, ag
   const writeFromMaterials = (items: Material[]) => {
     editArticle(emptyArticle(items.map(item => item.id)), true, () => onReferenceMaterials(items));
   };
-  const undoAgentEdit = () => {
+  const undoAgentEdit = async () => {
     const current = liveEditor.current;
-    if (!articleUndo || !current.article || current.view !== 'articles' || current.root !== articleUndo.root || articleUndo.editor !== articleEditor.current) return;
-    const restored = undoArticleEdit(articleUndo.before, articleUndo.after, current.article);
+    const undo = articleUndo;
+    if (!undo || !current.article || current.view !== 'articles' || current.root !== undo.root || undo.editor !== articleEditor.current || savingRef.current || autoSavingRef.current) return;
+    const restored = undoArticleEdit(undo.before, undo.after, current.article);
     if (!restored) { setMessage(''); setError(t("文章在应用后又有修改，无法直接撤销。请手动调整，或先复制当前内容。")); return; }
-    liveEditor.current.article = restored; setArticle(restored); setArticleUndo(null); articleUndo.onUndo(); setError(''); setMessage(t("已撤销 Agent 修改，请保存文章"));
+    const epoch = editorEpoch.current;
+    liveEditor.current.article = restored; setArticle(restored); setArticleUndo(null); undo.onUndo(); setError('');
+    if (JSON.stringify(restored) === articleSnapshot.current) { setMessage(t("已撤销 Agent 修改")); return; }
+    if (!restored.title.trim()) { setArticleEditing(true); setMessage(t("已撤销 Agent 修改，请输入标题后保存")); return; }
+    savingRef.current = true; setSaving(true);
+    try {
+      const stored = await commitArticleRef.current(restored, undo.root, undo.editor, epoch, false);
+      if (activeRoot.current !== undo.root || editorEpoch.current !== epoch || !stored) return;
+      if (!stored.confirmed) {
+        if (stored.loaded) setError(t("文章已保存，但无法确认最新内容，请返回列表刷新查看。"));
+        return;
+      }
+      if (stored.backup_warning) setError(t("已撤销并保存，但备份失败：{0}", tError(stored.backup_warning)));
+      else setMessage(t("已撤销并保存"));
+    } catch (e) {
+      if (activeRoot.current !== undo.root || editorEpoch.current !== epoch) return;
+      autoSavePaused.current = true;
+      setError(t("已撤销，但保存失败：{0}", tError(e)));
+    } finally { savingRef.current = false; setSaving(false); }
   };
   const closeEditor = () => {
     if (dirty && !window.confirm(t("有未保存的修改，确定放弃吗？"))) return;
@@ -374,6 +462,7 @@ export default function ContentWorkspace({ view, root, desktop, agentRunning, ag
   };
   const saveCurrent = async () => {
     if (!edit || saving || savingRef.current || autoSavingRef.current || (view === 'articles' && (agentRunning || refreshAfterAgentRef.current))) return;
+    if (view === 'articles' && edit.id > 0 && JSON.stringify(edit) === articleSnapshot.current) return;
     savingRef.current = true; setSaving(true); setError('');
     const savedEditor = articleEditor.current;
     try {
@@ -550,7 +639,7 @@ export default function ContentWorkspace({ view, root, desktop, agentRunning, ag
   }, [socialPlatforms, article?.versions]);
   const activeVersion = article ? readVersion(article, platform) : { title: '', body: '' };
   const activeVersionEmpty = !!article && platform !== 'original' && !hasVersionContent(article, platform);
-  const filledPlatforms = useMemo(() => article ? articleVersionOptions.filter(key => key !== 'original' && hasVersionContent(article, key)) : [], [article, articleVersionOptions]);
+  const filledPlatforms = useMemo(() => article ? articleVersionOptions.filter(key => hasVersionContent(article, key)) : [], [article, articleVersionOptions]);
   const selectPlatform = (key: string) => {
     setPlatform(key);
     if (article && key !== 'original' && !hasVersionContent(article, key)) setArticleEditing(true);
@@ -612,7 +701,7 @@ export default function ContentWorkspace({ view, root, desktop, agentRunning, ag
       {root && view === 'materials' && viewedMaterial && !material && <><div className="content-editor-heading"><button className="content-back" onClick={() => setViewedMaterial(null)}><ArrowLeft size={16}/> {t("返回素材")}</button><button className="content-soft" onClick={() => editMaterial(viewedMaterial)}><Pencil size={14}/> {t("编辑")}</button></div><div className="content-form content-material-detail"><span className="content-kicker">MATERIAL</span><h1>{viewedMaterial.title}</h1>{viewedMaterial.source && <div className="content-detail-meta">{viewedMaterial.source}</div>}{viewedMaterial.tags && <div className="content-row-tags">{parseTags(viewedMaterial.tags).map(tag => <span className="content-tag" key={tag}>{tag}</span>)}</div>}{viewedMaterial.note && <p className="content-detail-note">{viewedMaterial.note}</p>}{viewedMaterial.image_url && <button type="button" className="content-link" onClick={() => void openSource(viewedMaterial.image_url)}><ExternalLink size={13}/> {t("打开图片链接")}</button>}{viewedMaterial.video_url && <button type="button" className="content-link" onClick={() => void openSource(viewedMaterial.video_url)}><ExternalLink size={13}/> {t("打开视频链接")}</button>}{viewedMaterial.media.length > 0 && <div className="content-media-grid">{viewedMaterial.media.map(media => <div key={media.path} className="content-media-item"><MediaPreview media={media}/></div>)}</div>}</div></>}
       {root && view === 'materials' && material && <><div className="content-editor-heading"><button className="content-back" onClick={closeEditor}><ArrowLeft size={16}/> {t("返回素材")}</button><div><button className="content-soft" onClick={askMaterialAgent}><Sparkles size={15}/> {t("协助整理")}</button><button className="content-primary" disabled={saving || !material.title.trim()} onClick={saveCurrent}>{saving ? t("保存中…") : t("保存")}</button></div></div><div className="content-form"><span className="content-kicker">MATERIAL</span><h1>{material.id ? t("素材详情") : t("添加素材")}</h1><label>{t("标题")}<input value={material.title} onChange={e => setMaterial({ ...material, title: e.target.value })} placeholder={t("给素材一个容易记住的名字")} /></label><div className="content-form-row"><label>{t("来源")}<input value={material.source} onChange={e => setMaterial({ ...material, source: e.target.value })} placeholder={t("例如：X、公众号、个人想法")} /></label><label>{t("标签")}<input value={material.tags} onChange={e => setMaterial({ ...material, tags: e.target.value })} placeholder={t("多个标签用逗号分隔")} /></label></div><label>{t("链接")}<input value={material.url} onChange={e => setMaterial({ ...material, url: e.target.value })} placeholder="https://" /></label>{material.url && <><button className="content-link content-copy-source" onClick={() => void openSource(material.url)}><ExternalLink size={13}/> {t("打开链接")}</button><button className="content-link content-copy-source" onClick={async () => { try { await navigator.clipboard.writeText(material.url); setMessage(t("已复制链接")); } catch { setError(t("复制失败，请手动选择链接复制")); } }}><Link2 size={13}/> {t("复制链接")}</button></>}<div className="content-form-row"><label>{t("图片链接")}<input type="url" value={material.image_url} onChange={e => setMaterial({ ...material, image_url: e.target.value })} placeholder="https://"/>{material.image_url && <button type="button" className="content-link" onClick={() => void openSource(material.image_url)}><ExternalLink size={13}/> {t("打开图片链接")}</button>}</label><label>{t("视频链接")}<input type="url" value={material.video_url} onChange={e => setMaterial({ ...material, video_url: e.target.value })} placeholder="https://"/>{material.video_url && <button type="button" className="content-link" onClick={() => void openSource(material.video_url)}><ExternalLink size={13}/> {t("打开视频链接")}</button>}</label></div><FindReplace key={editorGeneration} value={material.note} onChange={value => setMaterial(current => current ? { ...current, note: value } : current)} target={materialNote} scope={t("素材备注")}/><label>{t("备注")}<textarea ref={materialNote} value={material.note} onChange={e => setMaterial({ ...material, note: e.target.value })} placeholder={t("记录内容要点，或写下为什么想收藏它。")} /></label><div className="content-media-heading"><b>{t("图片和视频")}</b><button className="content-soft" disabled={saving} onClick={importMedia}><Plus size={14}/> {t("导入文件")}</button></div><p className="content-media-note">{t("文件会复制到本地素材目录；移除附件或删除素材不会删除文件。支持常见图片和视频格式，单个文件不超过 1 GB。")}</p>{material.media.length > 0 && <div className="content-media-grid">{material.media.map(media => <div key={media.path} className="content-media-item"><MediaPreview media={media}/><button aria-label={t("移除附件 {0}", media.name)} onClick={() => setMaterial({ ...material, media: material.media.filter(m => m.path !== media.path) })}><X size={14}/></button></div>)}</div>}<div className="content-form-bottom"><span>{material.id === 0 ? t("新素材尚未保存") : dirty ? t("有未保存的修改") : t("所有修改已保存")}</span>{material.id > 0 && <button className="content-delete" disabled={saving} onClick={() => void removeItem('material', material.id)}><Trash2 size={14}/> {t("删除素材")}</button>}</div></div></>}
       {root && view === 'articles' && !article && !showTagList && <><div className="content-page-heading content-list-heading"><div><span className="content-kicker">YOUR WRITING</span><h1>{t("文章")}</h1><p>{t("整理想法，写下你的文章。")}</p></div><button className="content-primary" onClick={() => editArticle(emptyArticle())}><Plus size={15}/> {t("新建文章")}</button></div><div className="content-toolbar"><label className="content-search"><Search size={16}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder={t("搜索文章或标签")} /></label><span>{articles.length} {t("篇文章")}</span></div>{tagFilters}{loading ? <div className="content-empty">{t("正在读取文章…")}</div> : articles.length ? <div className="content-article-list">{articles.map(a => <div className="content-article-item" key={a.id}><button className="content-article-row" onClick={() => editArticle(a)}>{a.cover ? <span className="article-cover-thumb"><MediaPreview media={{ ...a.cover, kind: 'image' }}/></span> : <span className="content-row-icon article-icon"><FileText size={18}/></span>}<span className="content-row-copy"><b>{a.title}</b><small>{snippet(a.body) || t("还没有正文")}</small>{parseTags(a.tags).length > 0 && <span className="content-row-tags">{parseTags(a.tags).map(tag => <span className="content-tag" key={tag}>{tag}</span>)}</span>}</span><span className="content-article-meta">{a.material_ids.length} {t("条素材")}<br/>{stamp(a.updated_at)}</span></button><button className="content-article-edit" aria-label={t("编辑文章 {0}", a.title)} onClick={() => editArticle(a, true)}><Pencil size={14}/> {t("编辑")}</button><button className="content-article-list-delete" aria-label={t("删除文章 {0}", a.title)} title={t("删除文章")} onClick={() => void removeItem('article', a.id)}><Trash2 size={14}/></button><button className="content-article-open" aria-label={t("打开文章 {0}", a.title)} title={t("打开文章")} onClick={() => editArticle(a)}><ArrowRight size={15}/></button></div>)}</div> : <div className="content-empty"><FileText size={24}/><strong>{search || selectedTag ? t("没有找到匹配的文章") : t("你的第一篇文章，从这里开始")}</strong><p>{search || selectedTag ? t("试试其他关键词或标签。") : t("从一个想法或一条素材开始。")}</p></div>}</>}
-      {root && view === 'articles' && article && <><div className="content-editor-heading"><button className="content-back" disabled={autoSaving} onClick={closeEditor}><ArrowLeft size={16}/> {t("返回文章")}</button><div><span className="content-save-state">{article.id === 0 ? t("新文章尚未保存") : autoSaving ? t("自动保存中…") : dirty ? t("未保存") : autoSaved ? autoSaveLabel() : t("已保存")}</span><button className="content-soft" onClick={() => setArticleEditing(value => !value)}>{articleEditing ? <Eye size={15}/> : <Pencil size={15}/>} {articleEditing ? t("预览") : t("编辑")}</button><button className="content-soft" onClick={askAgent}><Sparkles size={15}/> {t("协助写作")}</button>{articleUndo && <button className="content-soft" onClick={undoAgentEdit}>{t("撤销 Agent 修改")}</button>}<button className="content-primary" disabled={saving || autoSaving || agentRunning || refreshingAfterAgent || !article.title.trim()} onClick={saveCurrent}>{saving ? t("保存中…") : t("保存")}</button></div></div><div className="content-writing-layout"><div className={`content-writing-main${articleEditing ? ' is-editing' : ''}`}><div className="article-platform-bar" role="tablist" aria-label={t("文章平台版本")}>{articleVersionOptions.map(key => { const filled = hasVersionContent(article, key); const active = platform === key; return <button key={key} type="button" role="tab" aria-selected={active} className={`article-platform-tab${active ? ' is-active' : ''}${filled ? ' has-content' : ''}`} onClick={() => selectPlatform(key)}><span>{key === 'original' ? t("原稿") : t(key)}</span>{filled && <span className="article-platform-dot" aria-hidden="true"/>}</button>; })}</div>{activeVersionEmpty && <div className="article-platform-empty" role="status"><span>{t("还没有 {0} 版本，可以直接按该平台风格生成，或手动编写。", t(platform))}</span><button type="button" className="content-soft" disabled={agentRunning} onClick={() => generatePlatformVersion(platform)}><Sparkles size={14}/> {t("生成 {0} 风格文章", t(platform))}</button></div>}<ArticleEditor key={`${editorGeneration}:${platform}`} root={root} desktop={desktop} busy={saving || autoSaving || agentRunning || refreshingAfterAgent} articleId={article.id} title={activeVersion.title} body={activeVersion.body} preview={!articleEditing} onOpenLink={url => void openSource(url)} onTitle={value => setArticle(current => current ? writeVersion(current, platform, { title: value }) : current)} onBody={value => setArticle(current => current ? writeVersion(current, platform, { body: value }) : current)} onEditSelection={(selection, body) => onAgent('请帮我修改选中的内容。\n\n我的要求：', () => articleContext(selection, body), selection.text)} onBusy={setSaving} onMessage={value => { setError(''); setMessage(value); }} onError={value => { setMessage(''); setError(value); }} isCurrent={() => editorEpoch.current === editorGeneration && activeRoot.current === root}/></div><aside className="content-writing-aside"><section className="article-cover"><div className="content-aside-title"><ImagePlus size={15}/><b>{t("文章封面")}</b></div>{article.cover ? <div className="article-cover-image"><MediaPreview media={{ ...article.cover, kind: 'image' }}/></div> : <div className="article-cover-empty"><ImagePlus size={20}/><span>{t("还没有封面")}</span></div>}<div className="article-cover-url"><input type="url" aria-label={t("封面图片链接")} placeholder={t("输入图片链接")} value={coverUrl} onChange={event => setCoverUrl(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void importCoverUrl(); } }} disabled={saving || autoSaving || agentRunning || refreshingAfterAgent}/><button type="button" className="content-soft" disabled={!coverUrl.trim() || saving || autoSaving || agentRunning || refreshingAfterAgent} onClick={() => void importCoverUrl()}>{t("添加")}</button></div><textarea className="article-cover-paste" aria-label={t("粘贴封面图片")} placeholder={t("点击这里粘贴图片")} rows={1} value="" onChange={() => {}} onPaste={event => void pasteCover(event)} disabled={agentRunning || autoSaving || refreshingAfterAgent}/>{articleImages(article.body).length > 0 && <label className="article-cover-reference"><input type="checkbox" checked={useArticleImages} disabled={agentRunning} onChange={event => setUseArticleImages(event.target.checked)}/>{t("使用文章配图")}</label>}<div className="article-cover-actions"><button type="button" className="content-soft" disabled={agentRunning || refreshingAfterAgent} onClick={() => void importCover()}>{article.cover ? t("更换图片") : t("选择图片")}</button><button type="button" className="content-soft" disabled={!desktop || agentRunning || refreshingAfterAgent || saving || autoSaving} onClick={() => setCoverPickerOpen(true)}>{t("从本地媒体选择")}</button><button type="button" className="content-soft" disabled={agentRunning} onClick={generateCover}><Sparkles size={14}/> {t("生成封面")}</button>{article.cover && <button type="button" className="content-link" disabled={agentRunning || refreshingAfterAgent} onClick={() => setArticle(current => current ? { ...current, cover: null } : current)}>{t("移除")}</button>}</div>{coverPickerOpen && <MediaPickerDialog root={root} onClose={() => setCoverPickerOpen(false)} onSelect={media => { setArticle(current => current ? { ...current, cover: { path: media.path, name: media.name, kind: media.kind } } : current); setCoverPickerOpen(false); setMessage(t("封面已添加，请保存文章")); }}/>}</section><div className="content-aside-divider"/><SocialPlatforms desktop={desktop} mode="article" activePlatform={platform} filledPlatforms={filledPlatforms} onSelectPlatform={selectPlatform} onSettings={onAgentSettings} onPublish={autoPublishEnabled ? publishToPlatforms : undefined}/><div className="content-aside-divider"/><label className="content-article-tags">{t("标签")}<textarea aria-label={t("文章标签")} rows={3} value={article.tags || ''} onChange={e => setArticle({ ...article, tags: e.target.value })} placeholder={t("多个标签用逗号或换行分隔")} /></label>{article.id > 0 && <div className="content-article-actions"><button className="content-delete" disabled={saving || autoSaving} onClick={() => void removeItem('article', article.id)}><Trash2 size={14}/> {t("删除文章")}</button><button className="content-record-publication" onClick={() => { setCalendarArticleId(article.id); onNavigate('calendar'); }}><CalendarDays size={14}/> {t("记录发布时间")}</button></div>}</aside></div></>}
+      {root && view === 'articles' && article && <><div className="content-editor-heading"><button className="content-back" disabled={autoSaving} onClick={closeEditor}><ArrowLeft size={16}/> {t("返回文章")}</button><div><span className="content-save-state">{article.id === 0 ? t("新文章尚未保存") : autoSaving ? t("自动保存中…") : dirty ? t("未保存") : autoSaved ? autoSaveLabel() : t("已保存")}</span><button className="content-soft" onClick={() => setArticleEditing(value => !value)}>{articleEditing ? <Eye size={15}/> : <Pencil size={15}/>} {articleEditing ? t("预览") : t("编辑")}</button><button className="content-soft" onClick={askAgent}><Sparkles size={15}/> {t("协助写作")}</button>{articleUndo && <button className="content-soft" onClick={undoAgentEdit}>{t("撤销 Agent 修改")}</button>}<button className="content-primary" disabled={saving || autoSaving || agentRunning || refreshingAfterAgent || !article.title.trim() || (article.id > 0 && !dirty)} onClick={saveCurrent}>{saving ? t("保存中…") : t("保存")}</button></div></div><div className="content-writing-layout"><div className={`content-writing-main${articleEditing ? ' is-editing' : ''}`}><div className="article-platform-bar" role="tablist" aria-label={t("文章平台版本")}>{articleVersionOptions.map(key => { const filled = hasVersionContent(article, key); const active = platform === key; return <button key={key} type="button" role="tab" aria-selected={active} className={`article-platform-tab${active ? ' is-active' : ''}${filled ? ' has-content' : ''}`} onClick={() => selectPlatform(key)}><span>{key === 'original' ? t("原稿") : t(key)}</span>{filled && <span className="article-platform-dot" aria-hidden="true"/>}</button>; })}</div>{activeVersionEmpty && <div className="article-platform-empty" role="status"><span>{t("还没有 {0} 版本，可以直接按该平台风格生成，或手动编写。", t(platform))}</span><button type="button" className="content-soft" disabled={agentRunning} onClick={() => generatePlatformVersion(platform)}><Sparkles size={14}/> {t("生成 {0} 风格文章", t(platform))}</button></div>}<ArticleEditor key={`${editorGeneration}:${platform}`} root={root} desktop={desktop} busy={saving || autoSaving || agentRunning || refreshingAfterAgent} articleId={article.id} title={activeVersion.title} body={activeVersion.body} preview={!articleEditing} onOpenLink={url => void openSource(url)} onTitle={value => setArticle(current => current ? writeVersion(current, platform, { title: value }) : current)} onBody={value => setArticle(current => current ? writeVersion(current, platform, { body: value }) : current)} onEditSelection={(selection, body) => onAgent('请帮我修改选中的内容。\n\n我的要求：', () => articleContext(selection, body), selection.text)} onBusy={setSaving} onMessage={value => { setError(''); setMessage(value); }} onError={value => { setMessage(''); setError(value); }} isCurrent={() => editorEpoch.current === editorGeneration && activeRoot.current === root}/></div><aside className="content-writing-aside"><section className="article-cover"><div className="content-aside-title"><ImagePlus size={15}/><b>{t("文章封面")}</b></div>{article.cover ? <div className="article-cover-image"><MediaPreview media={{ ...article.cover, kind: 'image' }}/></div> : <div className="article-cover-empty"><ImagePlus size={20}/><span>{t("还没有封面")}</span></div>}<div className="article-cover-url"><input type="url" aria-label={t("封面图片链接")} placeholder={t("输入图片链接")} value={coverUrl} onChange={event => setCoverUrl(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void importCoverUrl(); } }} disabled={saving || autoSaving || agentRunning || refreshingAfterAgent}/><button type="button" className="content-soft" disabled={!coverUrl.trim() || saving || autoSaving || agentRunning || refreshingAfterAgent} onClick={() => void importCoverUrl()}>{t("添加")}</button></div><textarea className="article-cover-paste" aria-label={t("粘贴封面图片")} placeholder={t("点击这里粘贴图片")} rows={1} value="" onChange={() => {}} onPaste={event => void pasteCover(event)} disabled={agentRunning || autoSaving || refreshingAfterAgent}/>{articleImages(article.body).length > 0 && <label className="article-cover-reference"><input type="checkbox" checked={useArticleImages} disabled={agentRunning} onChange={event => setUseArticleImages(event.target.checked)}/>{t("使用文章配图")}</label>}<div className="article-cover-actions"><button type="button" className="content-soft" disabled={agentRunning || refreshingAfterAgent} onClick={() => void importCover()}>{article.cover ? t("更换图片") : t("选择图片")}</button><button type="button" className="content-soft" disabled={!desktop || agentRunning || refreshingAfterAgent || saving || autoSaving} onClick={() => setCoverPickerOpen(true)}>{t("从本地媒体选择")}</button><button type="button" className="content-soft" disabled={agentRunning} onClick={generateCover}><Sparkles size={14}/> {t("生成封面")}</button>{article.cover && <button type="button" className="content-link" disabled={agentRunning || refreshingAfterAgent} onClick={() => setArticle(current => current ? { ...current, cover: null } : current)}>{t("移除")}</button>}</div>{coverPickerOpen && <MediaPickerDialog root={root} onClose={() => setCoverPickerOpen(false)} onSelect={media => { setArticle(current => current ? { ...current, cover: { path: media.path, name: media.name, kind: media.kind } } : current); setCoverPickerOpen(false); setMessage(t("封面已添加，请保存文章")); }}/>}</section><div className="content-aside-divider"/><SocialPlatforms desktop={desktop} mode="article" activePlatform={platform} filledPlatforms={filledPlatforms} onSelectPlatform={selectPlatform} onSettings={onAgentSettings} onPublish={autoPublishEnabled ? publishToPlatforms : undefined}/><div className="content-aside-divider"/><label className="content-article-tags">{t("标签")}<textarea aria-label={t("文章标签")} rows={3} value={article.tags || ''} onChange={e => setArticle({ ...article, tags: e.target.value })} placeholder={t("多个标签用逗号或换行分隔")} /></label>{article.id > 0 && <div className="content-article-actions"><button className="content-delete" disabled={saving || autoSaving} onClick={() => void removeItem('article', article.id)}><Trash2 size={14}/> {t("删除文章")}</button><button className="content-record-publication" onClick={() => { setCalendarArticleId(article.id); onNavigate('calendar'); }}><CalendarDays size={14}/> {t("记录发布时间")}</button></div>}</aside></div></>}
       {root && view === 'calendar' && <PublicationCalendar root={root} desktop={desktop} articles={data.articles} initialArticleId={calendarArticleId} onConsumed={() => setCalendarArticleId(null)} onOpenArticle={id => { if (article?.id === id) { onNavigate('articles'); return; } const item = data.articles.find(entry => entry.id === id); if (item) editArticle(item); else setError(t("文章不存在，请刷新后重试。")); }} onBusy={setSaving}/>}
       {root && view === 'media' && <MediaLibrary root={root} desktop={desktop} blocked={anyDirty || saving || autoSaving} busy={agentRunning || refreshingAfterAgent} onOpen={reference => { if (reference.kind === 'article') { const found = data.articles.find(item => item.id === reference.id); return found ? editArticle(found) : false; } const found = data.materials.find(item => item.id === reference.id); if (!found) return false; viewMaterial(found); return true; }}/>}
       {root && view === 'discover' && <><div className="content-page-heading"><div><span className="content-kicker">DISCOVER</span><h1>{t("热点发现")}</h1><p>{t("让 Agent 帮你查找值得关注的话题。")}</p></div></div><div className="content-form"><label>{t("关注方向")}<input value={discoverQuery} onChange={e => setDiscoverQuery(e.target.value)} placeholder={t("例如：AI 视频、科技新闻或某个平台")} /></label><button className="content-primary" type="button" onClick={() => onAgent(`请帮我查找${discoverQuery.trim() ? `与“${discoverQuery.trim()}”有关的` : ''}近期值得关注的话题。请标明来源和时间，提供可访问的来源链接；无法验证的信息请明确说明。`, undefined, undefined, true)}><Sparkles size={15}/> {t("让 Agent 查找")}</button></div></>}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyArticleEdit, findArticleForSuggestion, linkSavedArticle } from '../src/articleAgent.ts';
+import { applyArticleEdit, findArticleForSuggestion, linkSavedArticle, undoArticleEdit } from '../src/articleAgent.ts';
 
 const draft = { id: 0, title: '', body: '', tags: '参考', versions: {}, material_ids: [3, 7], cover: null, updated_at: '' };
 const target = { root: '/workspace', id: 0, editor: 'session:1', platform: 'original', title: '', body: '', draft };
@@ -43,4 +43,10 @@ test('does not replace selected text when the selection is no longer unique', ()
   const selectionTarget = { ...target, body: 'one target end', selection: { start: 4, end: 10, text: 'target' } };
   assert.deepEqual(applyArticleEdit(selectionTarget, { title: '', body: 'new one target end' }, { body: 'result' }), { title: '', body: 'new one result end' });
   assert.equal(applyArticleEdit(selectionTarget, { title: '', body: 'target one target end' }, { body: 'result' }), null);
+});
+
+test('undoes an applied edit after saving assigns an id and timestamp', () => {
+  const savedAfter = { ...draft, id: 12, title: '新文章', body: '文章正文', updated_at: '2026-12-01T00:00:00Z' };
+  assert.deepEqual(undoArticleEdit(draft, savedAfter, savedAfter), { ...draft, id: 12, updated_at: '2026-12-01T00:00:00Z' });
+  assert.equal(undoArticleEdit(draft, savedAfter, { ...savedAfter, body: '再次修改' }), null);
 });

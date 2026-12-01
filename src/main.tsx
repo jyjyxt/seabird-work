@@ -12,7 +12,7 @@ import ContentWorkspace, { type ContentView } from './ContentWorkspace';
 import SocialPlatforms from './SocialPlatforms';
 import AgentPicker from './AgentPicker';
 import { parseSaveSuggestions, type SaveSuggestion } from './saveSuggestions';
-import { linkSavedArticle, parseArticleEdit, type AgentContext, type ArticleEdit, type ArticleTarget } from './articleAgent';
+import { linkSavedArticle, parseArticleEdit, type AgentContext, type ArticleApplyResult, type ArticleEdit, type ArticleTarget } from './articleAgent';
 import { useTransientMessage } from './useTransientMessage';
 import { generatedCoverPath, hideGeneratedCoverBlock, saveGeneratedCover } from './generatedCover';
 
@@ -21,7 +21,7 @@ type Agent = { id: string; name?: string; description?: string; mark?: string; c
 type Result = { columns: string[]; rows: string[][]; message: string };
 type View = ContentView | 'files' | 'database' | 'settings';
 type AgentEvent = { run_id: string; kind: 'output' | 'activity' | 'session' | 'request' | 'request_resolved' | 'done' | 'error'; text: string };
-type ChatMessage = { role: 'user' | 'assistant' | 'activity' | 'system'; text: string; savedSuggestions?: Record<number, { id: number; warning: string | null }>; articleTarget?: ArticleTarget; editApplied?: boolean };
+type ChatMessage = { role: 'user' | 'assistant' | 'activity' | 'system'; text: string; savedSuggestions?: Record<number, { id: number; warning: string | null }>; articleTarget?: ArticleTarget; editApplied?: boolean; editSaved?: boolean };
 type Conversation = { id: string; agent: string; sessionId: string; output: string; title: string; messages?: ChatMessage[] };
 type ConversationEntry = { conversation: Conversation; updated_at: number };
 type ContentReference = { kind: 'article' | 'material'; id: number; title: string };
@@ -93,12 +93,12 @@ function App() {
   const articleContext = useRef<(() => AgentContext) | null>(null);
   const [articleContextAvailable, setArticleContextAvailable] = useState(false);
   const [articleContextTitle, setArticleContextTitle] = useState('');
-  const articleApply = useRef<((target: ArticleTarget, edit: ArticleEdit, onUndo: () => void) => string | null) | null>(null);
+  const articleApply = useRef<((target: ArticleTarget, edit: ArticleEdit, onUndo: () => void) => Promise<ArticleApplyResult>) | null>(null);
   const activeArticleTarget = useRef<ArticleTarget | null>(null);
   const activeCover = useRef<{ target: NonNullable<AgentContext['cover']>; output: string; directory?: string } | null>(null);
   const preparingCover = useRef(false);
   const setArticleContext = useCallback((context: (() => AgentContext) | null, title?: string) => { articleContext.current = context; setArticleContextAvailable(!!context); setArticleContextTitle(title || ''); }, []);
-  const setArticleApply = useCallback((apply: ((target: ArticleTarget, edit: ArticleEdit, onUndo: () => void) => string | null) | null) => { articleApply.current = apply; }, []);
+  const setArticleApply = useCallback((apply: ((target: ArticleTarget, edit: ArticleEdit, onUndo: () => void) => Promise<ArticleApplyResult>) | null) => { articleApply.current = apply; }, []);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const conversationsRef = useRef<Conversation[]>([]);
@@ -151,6 +151,7 @@ function App() {
   };
   const [agentRunning, setAgentRunning] = useState(false);
   const [savingSuggestion, setSavingSuggestion] = useState('');
+  const [applyingEdit, setApplyingEdit] = useState('');
   const savingSuggestionRef = useRef(false);
   const [suggestionError, setSuggestionError] = useTransientMessage();
   const [agentPanelOpen, setAgentPanelOpen] = useState(false);
@@ -442,14 +443,22 @@ function App() {
     } catch (e) { setSuggestionError(t("保存失败：{0}", tError(e))); }
     finally { savingSuggestionRef.current = false; setSavingSuggestion(''); }
   };
-  const applySuggestedEdit = (messageIndex: number, message: ChatMessage, edit: ArticleEdit) => {
-    if (!message.articleTarget || !currentConversation || agentRunning || message.editApplied) return;
+  const applySuggestedEdit = async (messageIndex: number, message: ChatMessage, edit: ArticleEdit) => {
+    if (!message.articleTarget || !currentConversation || agentRunning || message.editApplied || savingSuggestionRef.current) return;
     const conversationId = currentConversation.id;
-    const onUndo = () => updateConversation(conversationId, c => ({ ...c, messages: (c.messages || []).map((item, index) => index === messageIndex && item.text === message.text ? { ...item, editApplied: false } : item) }));
-    const error = articleApply.current?.(message.articleTarget, edit, onUndo) || (articleApply.current ? null : '请先打开原文章。');
-    if (error) { setSuggestionError(error); return; }
-    setSuggestionError('');
-    updateConversation(currentConversation.id, c => ({ ...c, messages: (c.messages || []).map((item, index) => index === messageIndex && item.text === message.text ? { ...item, editApplied: true } : item) }));
+    const applyKey = `${conversationId}:${messageIndex}`;
+    savingSuggestionRef.current = true;
+    setApplyingEdit(applyKey);
+    try {
+      const onUndo = () => updateConversation(conversationId, c => ({ ...c, messages: (c.messages || []).map((item, index) => index === messageIndex && item.text === message.text ? { ...item, editApplied: false, editSaved: false } : item) }));
+      const result = articleApply.current ? await articleApply.current(message.articleTarget, edit, onUndo) : { error: t('请先打开原文章。'), saved: false };
+      if (result.error) { setSuggestionError(result.error); return; }
+      setSuggestionError('');
+      updateConversation(conversationId, c => ({ ...c, messages: (c.messages || []).map((item, index) => index === messageIndex && item.text === message.text ? { ...item, editApplied: true, editSaved: result.saved } : item) }));
+    } finally {
+      savingSuggestionRef.current = false;
+      setApplyingEdit('');
+    }
   };
   const deleteHistory = async (id?: string) => {
     if (agentRunning || deletingConversations.current || savingSuggestionRef.current) return;
@@ -575,8 +584,8 @@ function App() {
             const parsed = message.role === 'assistant' && !message.articleTarget ? parseSaveSuggestions(articleEdit.text) : { text: articleEdit.text, suggestions: [] };
             return <div className={`chat-message chat-${message.role}`} key={index}>{message.role === 'user' && message.text && <button type="button" className="chat-copy" aria-label={t("复制消息")} title={t("复制消息")} onClick={async () => { try { await navigator.clipboard.writeText(message.text); setNotice(t("消息已复制")); } catch { setNotice(t("复制失败，请手动选择消息复制")); } }}><Copy size={14}/></button>}{message.role !== 'user' && <div className="chat-label">{message.role === 'assistant' ? (agents.find(a => a.id === currentConversation?.agent)?.name || agentInfo[currentConversation?.agent || '']?.name || currentConversation?.agent || 'Agent') : t("状态")}</div>}{parsed.text && <pre>{parsed.text}</pre>}{parsed.suggestions.map((suggestion, suggestionIndex) => {
               const saved = message.savedSuggestions?.[suggestionIndex];
-              return <div className="chat-save-suggestion" key={suggestionIndex}><div><small>{suggestion.kind === 'material' ? t("建议保存为素材") : t("建议保存为文章")}</small><strong>{suggestion.title}</strong></div><button type="button" className="content-soft" disabled={!!saved || agentRunning || !!savingSuggestion || !desktop} onClick={() => void saveSuggestion(index, suggestionIndex, suggestion)}>{saved ? t("已保存") : savingSuggestion === `${index}:${suggestionIndex}` ? t("保存中…") : suggestion.kind === 'material' ? t("保存素材") : t("保存文章")}</button><details><summary>{t("查看保存内容")}</summary><pre>{suggestion.body}{suggestion.source && t('\n\n来源：{0}', suggestion.source)}{suggestion.url && t('\n链接：{0}', suggestion.url)}{suggestion.image_url && t('\n图片链接：{0}', suggestion.image_url)}{suggestion.video_url && t('\n视频链接：{0}', suggestion.video_url)}{suggestion.tags && t('\n标签：{0}', suggestion.tags)}</pre></details>{saved?.warning && <p role="status">{t("已保存，但备份失败：")}{tError(saved.warning)}</p>}</div>;
-            })}{articleEdit.edit && message.articleTarget && <div className="chat-save-suggestion"><div><small>{message.articleTarget.selection ? t("选中内容的修改") : t("当前文章的修改")}</small><strong>{articleEdit.edit.title || (message.articleTarget.selection ? t("替换选中的内容") : t("更新当前文章"))}</strong></div><button type="button" className="content-soft" disabled={message.editApplied || agentRunning} onClick={() => applySuggestedEdit(index, message, articleEdit.edit!)}>{message.editApplied ? t("已应用") : message.articleTarget.selection ? t("替换选中内容") : t("应用到文章")}</button><details open={!!message.articleTarget.selection}><summary>{t("查看修改内容")}</summary>{message.articleTarget.selection && <><small>{t("原文")}</small><pre>{message.articleTarget.selection.text}</pre></>}<small>{t("修改后")}</small><pre>{articleEdit.edit.body}</pre></details></div>}</div>;
+              return <div className="chat-save-suggestion" key={suggestionIndex}><div><small>{suggestion.kind === 'material' ? t("建议保存为素材") : t("建议保存为文章")}</small><strong>{suggestion.title}</strong></div><button type="button" className="content-soft" disabled={!!saved || agentRunning || !!savingSuggestion || !!applyingEdit || !desktop} onClick={() => void saveSuggestion(index, suggestionIndex, suggestion)}>{saved ? t("已保存") : savingSuggestion === `${index}:${suggestionIndex}` ? t("保存中…") : suggestion.kind === 'material' ? t("保存素材") : t("保存文章")}</button><details><summary>{t("查看保存内容")}</summary><pre>{suggestion.body}{suggestion.source && t('\n\n来源：{0}', suggestion.source)}{suggestion.url && t('\n链接：{0}', suggestion.url)}{suggestion.image_url && t('\n图片链接：{0}', suggestion.image_url)}{suggestion.video_url && t('\n视频链接：{0}', suggestion.video_url)}{suggestion.tags && t('\n标签：{0}', suggestion.tags)}</pre></details>{saved?.warning && <p role="status">{t("已保存，但备份失败：")}{tError(saved.warning)}</p>}</div>;
+            })}{articleEdit.edit && message.articleTarget && <div className="chat-save-suggestion"><div><small>{message.articleTarget.selection ? t("选中内容的修改") : t("当前文章的修改")}</small><strong>{articleEdit.edit.title || (message.articleTarget.selection ? t("替换选中的内容") : t("更新当前文章"))}</strong></div><button type="button" className="content-soft" disabled={message.editApplied || agentRunning || !!applyingEdit || !!savingSuggestion} onClick={() => void applySuggestedEdit(index, message, articleEdit.edit!)}>{message.editApplied ? (message.editSaved ? t("已保存") : t("已应用")) : applyingEdit === `${conversationId}:${index}` ? t("保存中…") : message.articleTarget.selection ? t("替换选中内容") : t("应用到文章")}</button><details open={!!message.articleTarget.selection}><summary>{t("查看修改内容")}</summary>{message.articleTarget.selection && <><small>{t("原文")}</small><pre>{message.articleTarget.selection.text}</pre></>}<small>{t("修改后")}</small><pre>{articleEdit.edit.body}</pre></details></div>}</div>;
           })}
           {suggestionError && <div className="chat-save-error" role="alert">{suggestionError}</div>}
           {agentRunning && <div className="chat-working" role="status"><span/> {t("正在处理…")}</div>}
