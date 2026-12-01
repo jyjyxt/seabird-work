@@ -585,5 +585,19 @@
   "生成 {0} 风格文章": "Generate {0} version",
   "写作风格": "Writing style",
   "写下该平台的语气、结构要求，也可贴 1-2 段范文": "Describe the tone and structure for this platform, or paste 1-2 sample paragraphs.",
-  "应用内可用": "Available in app"
+  "应用内可用": "Available in app",
+  "Agent 执行失败，请重试或手动填写。": "Agent execution failed. Try again or enter the details manually.",
+  "请先输入平台链接地址。": "Enter the platform URL first.",
+  "链接地址格式不正确，请使用 http 或 https 链接。": "Invalid URL format. Use an http or https link.",
+  "Logo 地址格式不正确，请使用 http 或 https 链接。": "Invalid logo URL format. Use an http or https link.",
+  "已存在同名平台，请换一个名称。": "A platform with this name already exists. Choose another name.",
+  "请检查获取到的信息。": "Check the fetched details.",
+  "部分信息未获取到，请补充后保存。": "Some details couldn't be fetched. Fill them in before saving.",
+  "未知错误": "Unknown error",
+  "平台已保存。": "Platform saved.",
+  "平台已删除。": "Platform deleted.",
+  "例如：即刻、个人博客": "e.g., Substack, Personal Blog",
+  "链接地址（可选）": "URL (optional)",
+  "从链接获取名称和 Logo": "Fetch name & logo from URL",
+  "Logo 地址（可选）": "Logo URL (optional)"
 }

@@ -248,7 +248,7 @@ function App() {
       if (lookup && lookup.runId === data.run_id && (data.kind === 'done' || data.kind === 'error')) {
         platformLookup.current = null; activeRun.current = ''; setRequests([]); setAgentRunning(false); setStoppingAgent(false);
         const stopped = stopRequested.current; stopRequested.current = false;
-        if (stopped || data.kind === 'error') lookup.reject(new Error(stopped ? t("获取已停止") : data.text));
+        if (stopped || data.kind === 'error') lookup.reject(new Error(stopped ? t("获取已停止") : (data.text || t("Agent 执行失败，请重试或手动填写。"))));
         else lookup.resolve(lookup.output);
         return;
       }
@@ -479,8 +479,22 @@ function App() {
     stopRequested.current = true;
     setStoppingAgent(true);
     if (preparingCover.current) return;
-    try { await invoke('stop_interactive', { runId: activeRun.current }); }
-    catch (e) { stopRequested.current = false; setStoppingAgent(false); fail(e); }
+    const runId = activeRun.current;
+    try { await invoke('stop_interactive', { runId }); }
+    catch (e) {
+      stopRequested.current = false;
+      setStoppingAgent(false);
+      if (platformLookup.current?.runId === runId) {
+        const lookup = platformLookup.current;
+        platformLookup.current = null;
+        activeRun.current = '';
+        setRequests([]);
+        setAgentRunning(false);
+        lookup.reject(new Error(t("获取已停止")));
+        return;
+      }
+      fail(e);
+    }
   };
   const connectAgents = async () => {
     if (!root || connecting) return;

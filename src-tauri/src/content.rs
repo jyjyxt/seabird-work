@@ -752,14 +752,36 @@ fn load_platforms(conn: &Connection) -> Result<Vec<SocialPlatform>, String> {
     .collect()
 }
 
+fn optional_platform_url(input: &str, label: &str) -> Result<String, String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    source_url(trimmed)
+        .map(|url| url.to_string())
+        .map_err(|_| format!("{label}格式不正确，请使用 http 或 https 链接"))
+}
+
 fn save_platform(conn: &Connection, item: &SocialPlatform) -> Result<i64, String> {
     init(conn)?;
     let name = item.name.trim();
-    if item.id < 0 || name.is_empty() || name.len() > 200 {
+    if item.id < 0 || name.is_empty() || name.chars().count() > 100 {
         return Err("请输入有效的平台名称".into());
     }
-    let image_url = source_url(&item.image_url)?.to_string();
-    let url = source_url(&item.url)?.to_string();
+    let duplicate = conn
+        .query_row(
+            "SELECT 1 FROM social_platforms WHERE name=?1 COLLATE NOCASE AND id!=?2",
+            params![name, item.id],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .is_some();
+    if duplicate {
+        return Err("已存在同名平台，请换一个名称".into());
+    }
+    let image_url = optional_platform_url(&item.image_url, "Logo 地址")?;
+    let url = optional_platform_url(&item.url, "链接地址")?;
     if item.types.is_empty()
         || item
             .types
@@ -1882,6 +1904,19 @@ mod tests {
         platform.types.clear();
         assert!(save_platform(&conn, &platform).is_err());
         assert_eq!(load_platforms(&conn).unwrap(), saved);
+
+        let minimal = SocialPlatform {
+            id: 0,
+            name: "自定义博客".into(),
+            image_url: String::new(),
+            url: String::new(),
+            types: vec!["article".into()],
+            enabled: true,
+            style_guide: "口语化".into(),
+        };
+        let minimal_id = save_platform(&conn, &minimal).unwrap();
+        assert!(minimal_id > id);
+        assert!(save_platform(&conn, &minimal).is_err());
     }
 
     #[test]

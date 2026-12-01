@@ -1,7 +1,7 @@
 import { useI18n } from './i18n';
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Check, Layers, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
+import { AlertCircle, Check, Layers, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
 import wechatIcon from './assets/platforms/wechat.svg';
 import zhihuIcon from './assets/platforms/zhihu.svg';
 import xiaohongshuIcon from './assets/platforms/xiaohongshu.svg';
@@ -95,11 +95,20 @@ export async function loadSocialPlatforms(desktop: boolean): Promise<Platform[]>
   const items = desktop ? await invoke<Platform[]>('social_platform_list') : JSON.parse(localStorage.getItem(previewKey) || '[]') as Platform[];
   return items.map(item => ({ ...item, style_guide: item.style_guide ?? defaultStyleGuides[item.name] ?? '' }));
 }
-const validUrl = (value: string) => { try { return ['http:', 'https:'].includes(new URL(value.trim()).protocol); } catch { return false; } };
+const normalizeUrl = (value: string) => {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  if (!/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed) && !/\s/.test(trimmed) && trimmed.includes('.')) {
+    return `https://${trimmed}`;
+  }
+  return trimmed;
+};
+const validUrl = (value: string) => { try { const parsed = new URL(value.trim()); return ['http:', 'https:'].includes(parsed.protocol) && !!parsed.hostname; } catch { return false; } };
 function Icon({ platform }: { platform: Platform }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [platform.image_url]);
-  return <span className="social-icon">{failed ? platform.name.slice(0, 1) : <img src={bundledIcons[platform.image_url] || platform.image_url} alt="" onError={() => setFailed(true)}/>}</span>;
+  const src = platform.image_url ? (bundledIcons[platform.image_url] || platform.image_url) : '';
+  return <span className="social-icon">{!src || failed ? (platform.name.trim().slice(0, 1) || '?') : <img src={src} alt="" onError={() => setFailed(true)}/>}</span>;
 }
 
 export default function SocialPlatforms({ desktop, mode, activePlatform, filledPlatforms = [], onSelectPlatform, onLookup, onStopLookup, onSettings }: Props) {
@@ -110,7 +119,7 @@ export default function SocialPlatforms({ desktop, mode, activePlatform, filledP
   const [form, setForm] = useState<Platform | null>(null);
   const [busy, setBusy] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
-  const [showDetails, setShowDetails] = useState(false);
+  const [formError, setFormError] = useState('');
   const [feedback, setFeedback] = useTransientMessage();
   const [error, setError] = useTransientMessage();
   const load = async () => {
@@ -118,33 +127,43 @@ export default function SocialPlatforms({ desktop, mode, activePlatform, filledP
     setPlatforms(items);
   };
   useEffect(() => { const refresh = () => void load().catch(e => setError(t("无法读取平台：{0}", tError(e)))); refresh(); window.addEventListener('seabird-platforms-changed', refresh); return () => window.removeEventListener('seabird-platforms-changed', refresh); }, [desktop]);
+  const updateForm = (next: Platform) => { setForm(next); if (formError) setFormError(''); };
   const findDetails = async () => {
     if (!form || lookingUp) return;
-    if (!validUrl(form.url)) { setError(t("请输入有效的 http 或 https 链接。")); return; }
-    setLookingUp(true); setError(''); setFeedback('');
+    if (!form.url.trim()) { setFormError(t("请先输入平台链接地址。")); return; }
+    const normalized = normalizeUrl(form.url);
+    if (!validUrl(normalized)) { setFormError(t("链接地址格式不正确，请使用 http 或 https 链接。")); return; }
+    if (normalized !== form.url) setForm(current => current ? { ...current, url: normalized } : current);
+    setLookingUp(true); setFormError(''); setError(''); setFeedback('');
     try {
       if (!onLookup) throw new Error(t("无法启动 Agent"));
-      const result = await onLookup(form.url.trim());
-      setForm(current => current ? { ...current, name: result.name || current.name, image_url: result.image_url || current.image_url } : current);
-      setShowDetails(true);
-      setFeedback(result.name && validUrl(result.image_url) ? '请检查获取到的信息。' : '部分信息未获取到，请补充后保存。');
-    } catch (e) { setShowDetails(true); setError(t("获取失败：{0}。可重试或手动填写。", tError(e))); }
+      const result = await onLookup(normalized);
+      setForm(current => current ? { ...current, url: normalized, name: result.name || current.name, image_url: result.image_url || current.image_url } : current);
+      setFeedback(result.name && validUrl(result.image_url) ? t('请检查获取到的信息。') : t('部分信息未获取到，请补充后保存。'));
+    } catch (e) { setFormError(t("获取失败：{0}。可重试或手动填写。", tError(e) || t("未知错误"))); }
     finally { setLookingUp(false); }
   };
   const save = async () => {
-    if (!form || busy) return;
-    if (!form.name.trim()) { setError(t("请输入平台名称。")); return; }
-    if (!validUrl(form.image_url) || !validUrl(form.url)) { setError(t("图片地址和链接地址都需要使用 http 或 https 链接。")); return; }
-    if (!form.types.length) { setError(t("请至少选择一种适用类型。")); return; }
-    const item = { ...form, name: form.name.trim(), image_url: form.image_url.trim(), url: form.url.trim(), style_guide: (form.style_guide || '').trim() };
-    setBusy(true); setError(''); setFeedback('');
+    if (!form || busy || lookingUp) return;
+    const name = form.name.trim();
+    if (!name) { setFormError(t("请输入平台名称。")); return; }
+    if (platforms.some(item => item.id !== form.id && item.name.trim().toLowerCase() === name.toLowerCase())) {
+      setFormError(t("已存在同名平台，请换一个名称。")); return;
+    }
+    const url = normalizeUrl(form.url);
+    if (url && !validUrl(url)) { setFormError(t("链接地址格式不正确，请使用 http 或 https 链接。")); return; }
+    const image_url = normalizeUrl(form.image_url);
+    if (image_url && !validUrl(image_url)) { setFormError(t("Logo 地址格式不正确，请使用 http 或 https 链接。")); return; }
+    if (!form.types.length) { setFormError(t("请至少选择一种适用类型。")); return; }
+    const item = { ...form, name, image_url, url, style_guide: (form.style_guide || '').trim() };
+    setBusy(true); setFormError(''); setError(''); setFeedback('');
     try {
       let warning: string | null = null;
       if (desktop) warning = (await invoke<{ backup_warning: string | null }>('social_platform_save', { item })).backup_warning;
       else { const id = item.id || Date.now(); localStorage.setItem(previewKey, JSON.stringify([...platforms.filter(p => p.id !== id), { ...item, id }])); }
-      await load(); window.dispatchEvent(new Event('seabird-platforms-changed')); setForm(null);
-      if (warning) setError(t("平台已保存，但备份失败：{0}", tError(warning))); else setFeedback('平台已保存。');
-    } catch (e) { setError(t("保存平台失败：{0}", tError(e))); } finally { setBusy(false); }
+      await load(); window.dispatchEvent(new Event('seabird-platforms-changed')); setForm(null); setFormError('');
+      if (warning) setError(t("平台已保存，但备份失败：{0}", tError(warning))); else setFeedback(t('平台已保存。'));
+    } catch (e) { setFormError(t("保存平台失败：{0}", tError(e) || t("未知错误"))); } finally { setBusy(false); }
   };
   const setEnabled = async (items: Platform[], enabled: boolean) => {
     if (busy || !items.length) return;
@@ -160,14 +179,14 @@ export default function SocialPlatforms({ desktop, mode, activePlatform, filledP
   };
   const remove = async (item: Platform) => {
     if (busy || !window.confirm(t("删除平台“{0}”？", displayName(item)))) return;
-    setBusy(true); setError(''); setFeedback('');
+    setBusy(true); setFormError(''); setError(''); setFeedback('');
     try {
       let warning: string | null = null;
       if (desktop) warning = await invoke<string | null>('social_platform_delete', { id: item.id });
       else localStorage.setItem(previewKey, JSON.stringify(platforms.filter(p => p.id !== item.id)));
-      await load(); window.dispatchEvent(new Event('seabird-platforms-changed')); if (form?.id === item.id) setForm(null);
-      if (warning) setError(t("平台已删除，但备份失败：{0}", tError(warning))); else setFeedback('平台已删除。');
-    } catch (e) { setError(t("删除平台失败：{0}", tError(e))); } finally { setBusy(false); }
+      await load(); window.dispatchEvent(new Event('seabird-platforms-changed')); if (form?.id === item.id) { setForm(null); setFormError(''); }
+      if (warning) setError(t("平台已删除，但备份失败：{0}", tError(warning))); else setFeedback(t('平台已删除。'));
+    } catch (e) { setFormError(t("删除平台失败：{0}", tError(e) || t("未知错误"))); } finally { setBusy(false); }
   };
   const articlePlatforms = platforms.filter(item => item.enabled !== false && item.types.includes('article'));
   const filledSet = new Set(filledPlatforms);
@@ -177,15 +196,22 @@ export default function SocialPlatforms({ desktop, mode, activePlatform, filledP
       {articlePlatforms.length ? <div className="social-options">{articlePlatforms.map(item => { const active = activePlatform === item.name; const filled = filledSet.has(item.name); const label = displayName(item); return <button type="button" className={`social-option${active ? ' is-active' : ''}${filled ? ' has-content' : ''}`} key={item.id} aria-label={label} aria-pressed={active} title={filled ? t("{0}（已有内容）", label) : label} onClick={() => onSelectPlatform?.(item.name)}><Icon platform={item}/>{filled && <span className="social-check" aria-hidden="true"><Check size={9} strokeWidth={3}/></span>}</button>; })}</div> : <p>{t("没有启用适用于文章的平台，请前往设置选择。")}</p>}
     </> : <>
       <div className="section-head"><div><h2>{t("风格平台")}</h2><p>{t("勾选文章写作时支持的风格平台。")}</p></div><button type="button" className="social-select-all" disabled={!platforms.length || busy || lookingUp || !!form} onClick={() => void setEnabled(platforms, !allEnabled)}>{allEnabled ? t("取消全选") : t("全选")}</button></div>
-      <div className="social-admin-list">{platforms.map(item => <div className="social-admin-row" key={item.id}><label title={t("{0}（{1}）", displayName(item), kinds.filter(k => item.types.includes(k.value)).map(k => k.label).join(t("、")))}><input type="checkbox" aria-label={t("显示 {0}", displayName(item))} checked={item.enabled !== false} disabled={busy || lookingUp || !!form} onChange={e => void setEnabled([item], e.target.checked)}/><Icon platform={item}/><b>{displayName(item)}</b></label><button type="button" aria-label={t("编辑平台 {0}", displayName(item))} title={t("编辑")} disabled={busy || lookingUp} onClick={() => { setShowDetails(true); setForm({ ...item, types: [...item.types] }); setError(''); setFeedback(''); }}><Pencil size={13}/></button></div>)}</div>
-      {!form && <button type="button" className="content-link social-add" onClick={() => { setShowDetails(false); setForm(empty()); setError(''); setFeedback(''); }}><Plus size={14}/> {t("添加平台")}</button>}
-      {form && <div className="social-form">
-        <div className="social-form-heading"><b>{form.id ? t("编辑平台") : t("添加平台")}</b><button type="button" aria-label={t("关闭")} disabled={lookingUp} onClick={() => setForm(null)}><X size={14}/></button></div>
-        <label>{t("链接地址")}<input type="url" placeholder="https://" value={form.url} disabled={lookingUp} onChange={e => { const url = e.target.value; if (!form.id) { setShowDetails(false); setFeedback(''); setError(''); setForm({ ...form, url, name: '', image_url: '' }); } else setForm({ ...form, url }); }}/></label>
-        {!form.id && <><button type="button" className="content-soft social-lookup" disabled={lookingUp || !form.url.trim()} onClick={() => void findDetails()}>{lookingUp ? t("Agent 获取中…") : showDetails ? t("重新获取名称和 Logo") : t("获取名称和 Logo")}</button>{lookingUp ? <button type="button" className="content-link social-add" onClick={onStopLookup}>{t("停止获取")}</button> : !showDetails && <button type="button" className="content-link social-add" onClick={() => setShowDetails(true)}>{t("手动填写")}</button>}</>}
-        {showDetails && <><label>{t("名称")}<input value={form.name} maxLength={100} disabled={lookingUp} onChange={e => setForm({ ...form, name: e.target.value })}/></label><label>{t("Logo 地址")}<input type="url" placeholder="https://" value={form.image_url} disabled={lookingUp} onChange={e => setForm({ ...form, image_url: e.target.value })}/></label>{validUrl(form.image_url) && <div className="social-logo-preview"><Icon platform={form}/><small>{t("Logo 预览")}</small></div>}<div className="social-types"><span>{t("适用类型")}</span><div>{kinds.map(kind => <label key={kind.value}><input type="checkbox" checked={form.types.includes(kind.value)} disabled={lookingUp} onChange={e => setForm({ ...form, types: e.target.checked ? [...form.types, kind.value] : form.types.filter(value => value !== kind.value) })}/>{kind.label}</label>)}</div></div><label>{t("写作风格")}<textarea rows={4} value={form.style_guide || ''} disabled={lookingUp} placeholder={t("写下该平台的语气、结构要求，也可贴 1-2 段范文")} onChange={e => setForm({ ...form, style_guide: e.target.value })}/></label><button type="button" className="content-primary social-publish" disabled={busy || lookingUp} onClick={() => void save()}>{busy ? t("保存中…") : t("保存平台")}</button>{form.id > 0 && <button type="button" className="social-delete-platform" disabled={busy || lookingUp} onClick={() => void remove(form)}><Trash2 size={13}/> {t("删除平台")}</button>}</>}
-      </div>}
+      <div className="social-admin-list">{platforms.map(item => <div className="social-admin-row" key={item.id}><label title={t("{0}（{1}）", displayName(item), kinds.filter(k => item.types.includes(k.value)).map(k => k.label).join(t("、")))}><input type="checkbox" aria-label={t("显示 {0}", displayName(item))} checked={item.enabled !== false} disabled={busy || lookingUp || !!form} onChange={e => void setEnabled([item], e.target.checked)}/><Icon platform={item}/><b>{displayName(item)}</b></label><button type="button" aria-label={t("编辑平台 {0}", displayName(item))} title={t("编辑")} disabled={busy || lookingUp} onClick={() => { setForm({ ...item, types: [...item.types] }); setFormError(''); setError(''); setFeedback(''); }}><Pencil size={13}/></button></div>)}</div>
+      {!form && <button type="button" className="content-link social-add" onClick={() => { setForm(empty()); setFormError(''); setError(''); setFeedback(''); }}><Plus size={14}/> {t("添加平台")}</button>}
+      {form && <form className="social-form" noValidate onSubmit={e => { e.preventDefault(); void save(); }}>
+        <div className="social-form-heading"><b>{form.id ? t("编辑平台") : t("添加平台")}</b><button type="button" aria-label={t("关闭")} disabled={lookingUp} onClick={() => { setForm(null); setFormError(''); }}><X size={14}/></button></div>
+        <label>{t("名称")}<input value={form.name} maxLength={100} disabled={lookingUp} placeholder={t("例如：即刻、个人博客")} onChange={e => updateForm({ ...form, name: e.target.value })}/></label>
+        <label>{t("链接地址（可选）")}<input type="url" placeholder="https://" value={form.url} disabled={lookingUp} onChange={e => updateForm({ ...form, url: e.target.value })}/></label>
+        {!form.id && <div className="social-lookup-row"><button type="button" className="content-soft social-lookup" disabled={lookingUp} onClick={() => void findDetails()}>{lookingUp ? t("Agent 获取中…") : t("从链接获取名称和 Logo")}</button>{lookingUp && <button type="button" className="content-link social-add" onClick={onStopLookup}>{t("停止获取")}</button>}</div>}
+        <label>{t("Logo 地址（可选）")}<input type="url" placeholder="https://" value={form.image_url} disabled={lookingUp} onChange={e => updateForm({ ...form, image_url: e.target.value })}/></label>
+        {validUrl(normalizeUrl(form.image_url)) && <div className="social-logo-preview"><Icon platform={{ ...form, image_url: normalizeUrl(form.image_url) }}/><small>{t("Logo 预览")}</small></div>}
+        <div className="social-types"><span>{t("适用类型")}</span><div>{kinds.map(kind => <label key={kind.value}><input type="checkbox" checked={form.types.includes(kind.value)} disabled={lookingUp} onChange={e => updateForm({ ...form, types: e.target.checked ? [...form.types, kind.value] : form.types.filter(value => value !== kind.value) })}/>{kind.label}</label>)}</div></div>
+        <label>{t("写作风格")}<textarea rows={4} value={form.style_guide || ''} disabled={lookingUp} placeholder={t("写下该平台的语气、结构要求，也可贴 1-2 段范文")} onChange={e => updateForm({ ...form, style_guide: e.target.value })}/></label>
+        {formError && <p className="social-error" role="alert"><AlertCircle size={14}/><span>{formError}</span></p>}
+        <button type="submit" className="content-primary social-publish" disabled={busy || lookingUp}>{busy ? t("保存中…") : t("保存平台")}</button>
+        {form.id > 0 && <button type="button" className="social-delete-platform" disabled={busy || lookingUp} onClick={() => void remove(form)}><Trash2 size={13}/> {t("删除平台")}</button>}
+      </form>}
     </>}
-    {error && <p className="social-error" role="alert">{error}</p>}{feedback && <p role="status">{feedback}</p>}
+    {error && <p className="social-error" role="alert"><AlertCircle size={14}/><span>{error}</span></p>}{feedback && <p role="status">{feedback}</p>}
   </section>;
 }
