@@ -83,7 +83,7 @@ pub const DEFS: &[AgentDef] = &[
         color: "indigo",
         bin: "agy",
         fallback_bins: &["antigravity"],
-        extra_home_dirs: &[],
+        extra_home_dirs: &[".gemini/antigravity-cli/bin", ".antigravity/antigravity/bin"],
         transport: TransportKind::AgyStreamJson,
         supports_mcp: false,
     },

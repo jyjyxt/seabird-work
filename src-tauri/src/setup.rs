@@ -438,12 +438,13 @@ fn inspect_with<F: Fn(&str) -> Option<String>>(
     discover: F,
 ) -> Result<SetupReport, String> {
     let handshake = verify_bridge(binary, &root);
-    let agents = ["codex", "claude"]
+    let agents = crate::agents::all()
         .iter()
-        .map(|id| {
+        .map(|def| {
+            let id = def.id;
             let Some(path) = discover(id) else {
                 return AgentSetup {
-                    id: (*id).into(),
+                    id: id.into(),
                     path: None,
                     version: None,
                     auth: "unknown".into(),
@@ -460,6 +461,16 @@ fn inspect_with<F: Fn(&str) -> Option<String>>(
                         .next()
                         .map(|s| s.chars().take(160).collect())
                 });
+            if !def.supports_mcp {
+                return AgentSetup {
+                    id: id.into(),
+                    path: Some(path),
+                    version,
+                    auth: "unknown".into(),
+                    bridge: "in_app_only".into(),
+                    detail: "已安装，可直接用于应用内对话".into(),
+                };
+            }
             let auth = auth_status(id, &path);
             let (bridge, detail) = check_bridge(id, &path, binary, &root, false);
             let detail = match &handshake {
@@ -467,7 +478,7 @@ fn inspect_with<F: Fn(&str) -> Option<String>>(
                 Err(e) => format!("{detail}；本地 MCP 服务握手失败：{e}"),
             };
             AgentSetup {
-                id: (*id).into(),
+                id: id.into(),
                 path: Some(path),
                 version,
                 auth,
