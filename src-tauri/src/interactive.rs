@@ -1,4 +1,6 @@
 //! Per-turn interactive transports for the installed Codex and Claude Code CLIs.
+use crate::agent_adapter::{self, StreamParser};
+use crate::agents::{self, TransportKind};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -13,7 +15,7 @@ use tauri::{Emitter, Manager, State};
 pub struct Processes(pub Mutex<HashMap<String, Arc<Run>>>);
 pub struct Run {
     child: Mutex<Child>,
-    input: Mutex<ChildStdin>,
+    input: Mutex<Option<ChildStdin>>,
     pending: Mutex<HashMap<String, Pending>>,
 }
 #[derive(Clone)]
@@ -39,7 +41,8 @@ fn emit(app: &tauri::AppHandle, run: &str, kind: &str, text: impl Into<String>) 
     );
 }
 fn send(run: &Run, value: Value) -> Result<(), String> {
-    let mut input = run.input.lock().map_err(|_| "Agent 输入不可用")?;
+    let mut guard = run.input.lock().map_err(|_| "Agent 输入不可用")?;
+    let input = guard.as_mut().ok_or("Agent 输入已关闭")?;
     writeln!(input, "{}", value)
         .and_then(|_| input.flush())
         .map_err(|e| format!("无法发送给 Agent：{e}"))
@@ -90,14 +93,12 @@ pub fn start_interactive(
         return Err("请选择工作目录".into());
     }
     if let Some(s) = &session_id {
-        if s.is_empty()
-            || s.len() > 128
-            || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        {
-            return Err("会话标识无效".into());
-        }
+        agents::validate_session_id(s)?;
     }
-    let mut cmd = super::agents::interactive_command(&id, session_id.as_deref())?;
+    let prepared = agents::prepare_interactive(&id, &prompt, session_id.as_deref())?;
+    let transport = prepared.def.transport;
+    let prompt_file = prepared.prompt_file;
+    let mut cmd = prepared.command;
     // Give each run its own process group so stopping a turn also stops its children.
     #[cfg(unix)]
     {
@@ -111,12 +112,21 @@ pub fn start_interactive(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("无法启动 {id}：{e}"))?;
-    let input = child.stdin.take().ok_or("无法打开 Agent 输入")?;
+    let stdin = child.stdin.take().ok_or("无法打开 Agent 输入")?;
     let stdout = child.stdout.take().ok_or("无法读取 Agent 输出")?;
     let stderr = child.stderr.take().ok_or("无法读取 Agent 错误输出")?;
+    let is_bidirectional = matches!(
+        transport,
+        TransportKind::CodexAppServer | TransportKind::ClaudeStreamJson
+    );
+    let (run_stdin, mut single_turn_stdin) = if is_bidirectional {
+        (Some(stdin), None)
+    } else {
+        (None, Some(stdin))
+    };
     let run = Arc::new(Run {
         child: Mutex::new(child),
-        input: Mutex::new(input),
+        input: Mutex::new(run_stdin),
         pending: Mutex::new(HashMap::new()),
     });
     {
@@ -127,13 +137,47 @@ pub fn start_interactive(
         }
         running.insert(run_id.clone(), run.clone());
     }
-    let setup = if id == "codex" {
-        send(
+    let setup = match transport {
+        TransportKind::CodexAppServer => send(
             &run,
             json!({"id":0,"method":"initialize","params":{"clientInfo":{"name":"seabird","version":env!("CARGO_PKG_VERSION")},"capabilities":{}}}),
+        ),
+        TransportKind::ClaudeStreamJson => send(
+            &run,
+            json!({"type":"control_request","request_id":"init","request":{"subtype":"initialize"}}),
         )
-    } else {
-        send(&run, json!({"type":"control_request","request_id":"init","request":{"subtype":"initialize"}})).and_then(|_| send(&run, json!({"type":"user","session_id":"","message":{"role":"user","content":prompt}})))
+        .and_then(|_| {
+            send(
+                &run,
+                json!({"type":"user","session_id":"","message":{"role":"user","content":prompt}}),
+            )
+        }),
+        TransportKind::OpenCodeJson | TransportKind::GeminiStreamJson => {
+            if let Some(mut s) = single_turn_stdin.take() {
+                s.write_all(prompt.as_bytes())
+                    .and_then(|_| s.flush())
+                    .map_err(|e| format!("无法发送给 Agent：{e}"))
+            } else {
+                Err("Agent 输入不可用".into())
+            }
+        }
+        TransportKind::AgyStreamJson => {
+            if let Some(mut s) = single_turn_stdin.take() {
+                let frame = format!(
+                    "{}\n",
+                    json!({"event":"user","message":{"content":prompt}})
+                );
+                s.write_all(frame.as_bytes())
+                    .and_then(|_| s.flush())
+                    .map_err(|e| format!("无法发送给 Agent：{e}"))
+            } else {
+                Err("Agent 输入不可用".into())
+            }
+        }
+        TransportKind::GrokPromptFile => {
+            drop(single_turn_stdin.take());
+            Ok(())
+        }
     };
     if let Err(e) = setup {
         let _ = run.child.lock().map(|mut c| c.kill());
@@ -143,6 +187,8 @@ pub fn start_interactive(
         return Err(e);
     }
     thread::spawn(move || {
+        // Keep any temporary `--prompt-file` alive until the subprocess finishes.
+        let _prompt_file = prompt_file;
         let err_app = app.clone();
         let err_id = run_id.clone();
         let errors = thread::spawn(move || {
@@ -156,6 +202,7 @@ pub fn start_interactive(
         let mut failure = None;
         let mut claude_streamed = false;
         let mut items: HashMap<String, Value> = HashMap::new();
+        let mut stream_parser = StreamParser::default();
         for line in BufReader::new(stdout).lines() {
             let line = match line {
                 Ok(v) => v,
@@ -164,10 +211,29 @@ pub fn start_interactive(
                     break;
                 }
             };
+            if !is_bidirectional {
+                for event in stream_parser.parse_line(transport, &line) {
+                    match event {
+                        agent_adapter::Event::Session(session) => {
+                            emit(&app, &run_id, "session", session);
+                        }
+                        agent_adapter::Event::Output(text) => {
+                            emit(&app, &run_id, "output", text);
+                        }
+                        agent_adapter::Event::Activity(text) => {
+                            emit(&app, &run_id, "activity", text);
+                        }
+                        agent_adapter::Event::Failure(text) => {
+                            failure = Some(text);
+                        }
+                    }
+                }
+                continue;
+            }
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if id == "codex" {
+            if transport == TransportKind::CodexAppServer {
                 if v.get("id").is_some() && v.get("method").is_none() {
                     if let Some(e) = v.get("error") {
                         failure = Some(format!(
@@ -358,25 +424,45 @@ pub fn start_interactive(
                 }
             }
         }
-        // A turn is complete; terminate the transport. Native history is owned by the CLI.
-        if let Ok(mut child) = run.child.lock() {
-            terminate(&mut child);
-            let _ = child.wait();
-        }
+        // Bidirectional transports stay alive across turns, so terminate once the turn ends.
+        // Single-turn transports exit naturally after stdout closes.
+        let exit_status = if let Ok(mut child) = run.child.lock() {
+            if is_bidirectional {
+                terminate(&mut child);
+            }
+            child.wait().ok()
+        } else {
+            None
+        };
         let _ = errors.join();
         if let Ok(mut running) = app.state::<Processes>().0.lock() {
             running.remove(&run_id);
         }
         if let Some(e) = failure {
             emit(&app, &run_id, "error", e);
-        } else if complete {
+        } else if is_bidirectional {
+            if complete {
+                emit(&app, &run_id, "done", "本轮完成");
+            } else {
+                emit(
+                    &app,
+                    &run_id,
+                    "error",
+                    "Agent 连接已结束，请检查登录状态和版本。",
+                );
+            }
+        } else if exit_status.is_some_and(|s| s.success()) {
             emit(&app, &run_id, "done", "本轮完成");
         } else {
+            let code = exit_status
+                .and_then(|s| s.code())
+                .map(|c| format!("（退出码 {c}）"))
+                .unwrap_or_default();
             emit(
                 &app,
                 &run_id,
                 "error",
-                "Agent 连接已结束，请检查登录状态和版本。",
+                format!("Agent 执行失败{code}，请检查登录状态和版本。"),
             );
         }
     });

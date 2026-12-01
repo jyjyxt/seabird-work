@@ -50,7 +50,12 @@ struct Entry {
 #[derive(Serialize)]
 struct Agent {
     id: String,
+    name: String,
+    description: String,
+    mark: String,
+    color: String,
     path: Option<String>,
+    supports_mcp: bool,
 }
 #[derive(Serialize)]
 struct QueryResult {
@@ -166,11 +171,16 @@ fn find_agent(id: &str) -> Option<String> {
 
 #[tauri::command]
 fn detect_agents() -> Vec<Agent> {
-    agents::IDS
+    agents::all()
         .iter()
-        .map(|id| Agent {
-            id: id.to_string(),
-            path: find_agent(id),
+        .map(|def| Agent {
+            id: def.id.to_string(),
+            name: def.name.to_string(),
+            description: def.description.to_string(),
+            mark: def.mark.to_string(),
+            color: def.color.to_string(),
+            path: find_agent(def.id),
+            supports_mcp: def.supports_mcp,
         })
         .collect()
 }
@@ -325,6 +335,9 @@ fn start_agent(
                             }
                             agent_adapter::Event::Output(text) => {
                                 emit_agent(&app, &run_id, "output", text)
+                            }
+                            agent_adapter::Event::Activity(text) => {
+                                emit_agent(&app, &run_id, "activity", text)
                             }
                             agent_adapter::Event::Failure(text) => protocol_failure = Some(text),
                         }

@@ -84,8 +84,12 @@ fn response(args: &[String]) -> Result<(Value, bool), String> {
         }
         ("status", _) => {
             validate_options(&args[1..], &[], &["--json"])?;
+            let agents: Vec<_> = crate::agents::all()
+                .iter()
+                .map(|def| json!({"id":def.id,"name":def.name,"path":find_agent(def.id)}))
+                .collect();
             Ok((
-                json!({"schema_version":1,"executable":binary()?,"workspace":setup::saved_workspace()?,"agents":[{"id":"codex","path":find_agent("codex")},{"id":"claude","path":find_agent("claude")}]}),
+                json!({"schema_version":1,"executable":binary()?,"workspace":setup::saved_workspace()?,"agents":agents}),
                 true,
             ))
         }
@@ -107,15 +111,18 @@ fn response(args: &[String]) -> Result<(Value, bool), String> {
         }
         ("agent", "list") => {
             validate_options(&args[2..], &[], &["--json"])?;
-            let agents: Vec<_> = ["codex", "claude"]
+            let agents: Vec<_> = crate::agents::all()
                 .iter()
-                .map(|id| {
-                    let path = find_agent(id);
-                    let auth = path
-                        .as_deref()
-                        .map(|p| setup::auth_status(id, p))
-                        .unwrap_or_else(|| "unknown".into());
-                    json!({"id":id,"path":path,"auth":auth})
+                .map(|def| {
+                    let path = find_agent(def.id);
+                    let auth = if def.supports_mcp {
+                        path.as_deref()
+                            .map(|p| setup::auth_status(def.id, p))
+                            .unwrap_or_else(|| "unknown".into())
+                    } else {
+                        "unknown".into()
+                    };
+                    json!({"id":def.id,"name":def.name,"path":path,"auth":auth,"supports_mcp":def.supports_mcp})
                 })
                 .collect();
             Ok((json!({"schema_version":1,"agents":agents}), true))
