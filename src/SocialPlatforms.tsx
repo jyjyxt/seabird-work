@@ -22,15 +22,23 @@ import telegramIcon from './assets/platforms/telegram.svg';
 import { useTransientMessage } from './useTransientMessage';
 
 type Kind = 'article' | 'image' | 'video';
-type Platform = { id: number; name: string; image_url: string; url: string; types: Kind[]; enabled?: boolean };
+export type SocialPlatform = { id: number; name: string; image_url: string; url: string; types: Kind[]; enabled?: boolean; style_guide?: string };
+type Platform = SocialPlatform;
 type Props = { desktop: boolean; mode: 'settings' | 'article'; onLookup?: (url: string) => Promise<{ name: string; image_url: string }>; onStopLookup?: () => void; onSettings?: () => void; onPublish?: (platforms: Platform[]) => Promise<string | void> };
 const previewKey = 'seabird-social-platforms-preview';
+const defaultStyleGuides: Record<string, string> = {
+  微信公众号: '适合长文深度阅读，逻辑清楚、分段自然，小标题概括核心观点，少空话和套话。',
+  小红书: '口语化、具体分享视角，开头直接给结论或真实场景，多用短段落和要点，结尾带 3-5 个相关话题标签，不要过度堆砌表情和感叹号。',
+  X: '简洁直接，第一句亮出核心观点或结论，单条简短或分点串推，少铺垫、多具体事实。',
+  知乎: '理性、有论据的回答或专栏风格，先给结论再展开推理、数据和具体案例。',
+  今日头条: '通俗易懂、节奏紧凑，开头抓核心冲突或实用信息，段落短小方便手机阅读。',
+};
 const previewDefaults: Platform[] = [
-  { id: 1, name: '微信公众号', image_url: 'https://mp.weixin.qq.com/favicon.ico', url: 'https://mp.weixin.qq.com/', types: ['article'] },
-  { id: 2, name: '知乎', image_url: 'https://www.zhihu.com/favicon.ico', url: 'https://zhuanlan.zhihu.com/write', types: ['article'] },
-  { id: 3, name: '小红书', image_url: 'https://www.xiaohongshu.com/favicon.ico', url: 'https://creator.xiaohongshu.com/', types: ['article', 'image', 'video'] },
-  { id: 4, name: '今日头条', image_url: 'https://www.toutiao.com/favicon.ico', url: 'https://mp.toutiao.com/', types: ['article', 'image', 'video'] },
-  { id: 5, name: 'X', image_url: 'https://x.com/favicon.ico', url: 'https://x.com/compose/post', types: ['article', 'image', 'video'] },
+  { id: 1, name: '微信公众号', image_url: 'https://mp.weixin.qq.com/favicon.ico', url: 'https://mp.weixin.qq.com/', types: ['article'], style_guide: defaultStyleGuides['微信公众号'] },
+  { id: 2, name: '知乎', image_url: 'https://www.zhihu.com/favicon.ico', url: 'https://zhuanlan.zhihu.com/write', types: ['article'], style_guide: defaultStyleGuides['知乎'] },
+  { id: 3, name: '小红书', image_url: 'https://www.xiaohongshu.com/favicon.ico', url: 'https://creator.xiaohongshu.com/', types: ['article', 'image', 'video'], style_guide: defaultStyleGuides['小红书'] },
+  { id: 4, name: '今日头条', image_url: 'https://www.toutiao.com/favicon.ico', url: 'https://mp.toutiao.com/', types: ['article', 'image', 'video'], style_guide: defaultStyleGuides['今日头条'] },
+  { id: 5, name: 'X', image_url: 'https://x.com/favicon.ico', url: 'https://x.com/compose/post', types: ['article', 'image', 'video'], style_guide: defaultStyleGuides['X'] },
   { id: 6, name: 'Instagram', image_url: 'https://www.instagram.com/favicon.ico', url: 'https://www.instagram.com/', types: ['article', 'image', 'video'] },
   { id: 7, name: 'YouTube', image_url: 'https://www.youtube.com/favicon.ico', url: 'https://studio.youtube.com/', types: ['article', 'image', 'video'] },
   { id: 8, name: 'Reddit', image_url: 'https://www.reddit.com/favicon.ico', url: 'https://www.reddit.com/submit', types: ['article', 'image', 'video'] },
@@ -64,7 +72,29 @@ const bundledIcons: Record<string, string> = {
   'https://medium.com/favicon.ico': mediumIcon,
   'https://telegram.org/favicon.ico': telegramIcon,
 };
-const empty = (): Platform => ({ id: 0, name: '', image_url: '', url: '', types: ['article'], enabled: true });
+const empty = (): Platform => ({ id: 0, name: '', image_url: '', url: '', types: ['article'], enabled: true, style_guide: '' });
+export async function loadSocialPlatforms(desktop: boolean): Promise<Platform[]> {
+  if (!desktop && localStorage.getItem(previewKey) === null) {
+    localStorage.setItem(previewKey, JSON.stringify(previewDefaults));
+    localStorage.setItem(`${previewKey}:defaults-v2`, '1');
+  } else if (!desktop && localStorage.getItem(`${previewKey}:defaults-v2`) === null) {
+    const saved = JSON.parse(localStorage.getItem(previewKey) || '[]') as Platform[];
+    const additions = previewDefaults.slice(4).filter(item => !saved.some(existing => existing.name === item.name || existing.url === item.url));
+    localStorage.setItem(previewKey, JSON.stringify([...saved, ...additions.map((item, index) => ({ ...item, id: Date.now() + index }))]));
+    localStorage.setItem(`${previewKey}:defaults-v2`, '1');
+  }
+  if (!desktop && localStorage.getItem(`${previewKey}:selection-v1`) === null) {
+    const saved = JSON.parse(localStorage.getItem(previewKey) || '[]') as Platform[];
+    const updated = saved.map(item => {
+      const preset = previewDefaults.find(p => p.name === item.name && p.url === item.url);
+      return item.enabled === undefined && preset ? { ...item, enabled: defaultEnabled.has(item.name) } : item;
+    });
+    localStorage.setItem(previewKey, JSON.stringify(updated));
+    localStorage.setItem(`${previewKey}:selection-v1`, '1');
+  }
+  const items = desktop ? await invoke<Platform[]>('social_platform_list') : JSON.parse(localStorage.getItem(previewKey) || '[]') as Platform[];
+  return items.map(item => ({ ...item, style_guide: item.style_guide ?? defaultStyleGuides[item.name] ?? '' }));
+}
 const validUrl = (value: string) => { try { return ['http:', 'https:'].includes(new URL(value.trim()).protocol); } catch { return false; } };
 function Icon({ platform }: { platform: Platform }) {
   const [failed, setFailed] = useState(false);
@@ -92,25 +122,7 @@ export default function SocialPlatforms({ desktop, mode, onLookup, onStopLookup,
     finally { setBusy(false); }
   };
   const load = async () => {
-    if (!desktop && localStorage.getItem(previewKey) === null) {
-      localStorage.setItem(previewKey, JSON.stringify(previewDefaults));
-      localStorage.setItem(`${previewKey}:defaults-v2`, '1');
-    } else if (!desktop && localStorage.getItem(`${previewKey}:defaults-v2`) === null) {
-      const saved = JSON.parse(localStorage.getItem(previewKey) || '[]') as Platform[];
-      const additions = previewDefaults.slice(4).filter(item => !saved.some(existing => existing.name === item.name || existing.url === item.url));
-      localStorage.setItem(previewKey, JSON.stringify([...saved, ...additions.map((item, index) => ({ ...item, id: Date.now() + index }))]));
-      localStorage.setItem(`${previewKey}:defaults-v2`, '1');
-    }
-    if (!desktop && localStorage.getItem(`${previewKey}:selection-v1`) === null) {
-      const saved = JSON.parse(localStorage.getItem(previewKey) || '[]') as Platform[];
-      const updated = saved.map(item => {
-        const preset = previewDefaults.find(p => p.name === item.name && p.url === item.url);
-        return item.enabled === undefined && preset ? { ...item, enabled: defaultEnabled.has(item.name) } : item;
-      });
-      localStorage.setItem(previewKey, JSON.stringify(updated));
-      localStorage.setItem(`${previewKey}:selection-v1`, '1');
-    }
-    const items = desktop ? await invoke<Platform[]>('social_platform_list') : JSON.parse(localStorage.getItem(previewKey) || '[]') as Platform[];
+    const items = await loadSocialPlatforms(desktop);
     setPlatforms(items);
     setSelected(current => current.filter(id => items.some(item => item.id === id && item.enabled !== false && item.types.includes('article'))));
   };
@@ -133,7 +145,7 @@ export default function SocialPlatforms({ desktop, mode, onLookup, onStopLookup,
     if (!form.name.trim()) { setError(t("请输入平台名称。")); return; }
     if (!validUrl(form.image_url) || !validUrl(form.url)) { setError(t("图片地址和链接地址都需要使用 http 或 https 链接。")); return; }
     if (!form.types.length) { setError(t("请至少选择一种适用类型。")); return; }
-    const item = { ...form, name: form.name.trim(), image_url: form.image_url.trim(), url: form.url.trim() };
+    const item = { ...form, name: form.name.trim(), image_url: form.image_url.trim(), url: form.url.trim(), style_guide: (form.style_guide || '').trim() };
     setBusy(true); setError(''); setFeedback('');
     try {
       let warning: string | null = null;
@@ -181,7 +193,7 @@ export default function SocialPlatforms({ desktop, mode, onLookup, onStopLookup,
         <div className="social-form-heading"><b>{form.id ? t("编辑平台") : t("添加平台")}</b><button type="button" aria-label={t("关闭")} disabled={lookingUp} onClick={() => setForm(null)}><X size={14}/></button></div>
         <label>{t("链接地址")}<input type="url" placeholder="https://" value={form.url} disabled={lookingUp} onChange={e => { const url = e.target.value; if (!form.id) { setShowDetails(false); setFeedback(''); setError(''); setForm({ ...form, url, name: '', image_url: '' }); } else setForm({ ...form, url }); }}/></label>
         {!form.id && <><button type="button" className="content-soft social-lookup" disabled={lookingUp || !form.url.trim()} onClick={() => void findDetails()}>{lookingUp ? t("Agent 获取中…") : showDetails ? t("重新获取名称和 Logo") : t("获取名称和 Logo")}</button>{lookingUp ? <button type="button" className="content-link social-add" onClick={onStopLookup}>{t("停止获取")}</button> : !showDetails && <button type="button" className="content-link social-add" onClick={() => setShowDetails(true)}>{t("手动填写")}</button>}</>}
-        {showDetails && <><label>{t("名称")}<input value={form.name} maxLength={100} disabled={lookingUp} onChange={e => setForm({ ...form, name: e.target.value })}/></label><label>{t("Logo 地址")}<input type="url" placeholder="https://" value={form.image_url} disabled={lookingUp} onChange={e => setForm({ ...form, image_url: e.target.value })}/></label>{validUrl(form.image_url) && <div className="social-logo-preview"><Icon platform={form}/><small>{t("Logo 预览")}</small></div>}<div className="social-types"><span>{t("适用类型")}</span><div>{kinds.map(kind => <label key={kind.value}><input type="checkbox" checked={form.types.includes(kind.value)} disabled={lookingUp} onChange={e => setForm({ ...form, types: e.target.checked ? [...form.types, kind.value] : form.types.filter(value => value !== kind.value) })}/>{kind.label}</label>)}</div></div><button type="button" className="content-primary social-publish" disabled={busy || lookingUp} onClick={() => void save()}>{busy ? t("保存中…") : t("保存平台")}</button>{form.id > 0 && <button type="button" className="social-delete-platform" disabled={busy || lookingUp} onClick={() => void remove(form)}><Trash2 size={13}/> {t("删除平台")}</button>}</>}
+        {showDetails && <><label>{t("名称")}<input value={form.name} maxLength={100} disabled={lookingUp} onChange={e => setForm({ ...form, name: e.target.value })}/></label><label>{t("Logo 地址")}<input type="url" placeholder="https://" value={form.image_url} disabled={lookingUp} onChange={e => setForm({ ...form, image_url: e.target.value })}/></label>{validUrl(form.image_url) && <div className="social-logo-preview"><Icon platform={form}/><small>{t("Logo 预览")}</small></div>}<div className="social-types"><span>{t("适用类型")}</span><div>{kinds.map(kind => <label key={kind.value}><input type="checkbox" checked={form.types.includes(kind.value)} disabled={lookingUp} onChange={e => setForm({ ...form, types: e.target.checked ? [...form.types, kind.value] : form.types.filter(value => value !== kind.value) })}/>{kind.label}</label>)}</div></div><label>{t("写作风格")}<textarea rows={4} value={form.style_guide || ''} disabled={lookingUp} placeholder={t("写下该平台的语气、结构要求，也可贴 1-2 段范文")} onChange={e => setForm({ ...form, style_guide: e.target.value })}/></label><button type="button" className="content-primary social-publish" disabled={busy || lookingUp} onClick={() => void save()}>{busy ? t("保存中…") : t("保存平台")}</button>{form.id > 0 && <button type="button" className="social-delete-platform" disabled={busy || lookingUp} onClick={() => void remove(form)}><Trash2 size={13}/> {t("删除平台")}</button>}</>}
       </div>}
     </>}
     {error && <p className="social-error" role="alert">{error}</p>}{feedback && <p role="status">{feedback}</p>}

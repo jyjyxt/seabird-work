@@ -142,6 +142,15 @@ fn init(conn: &Connection) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     migrate_columns(
         conn,
+        "social_platforms",
+        &[(
+            "style_guide",
+            "ALTER TABLE social_platforms ADD COLUMN style_guide TEXT NOT NULL DEFAULT ''",
+            "平台风格说明迁移失败",
+        )],
+    )?;
+    migrate_columns(
+        conn,
         "content_articles",
         &[
             (
@@ -703,6 +712,8 @@ pub struct SocialPlatform {
     types: Vec<String>,
     #[serde(default = "platform_enabled_by_default")]
     enabled: bool,
+    #[serde(default)]
+    style_guide: String,
 }
 
 fn platform_enabled_by_default() -> bool {
@@ -711,7 +722,7 @@ fn platform_enabled_by_default() -> bool {
 
 fn load_platforms(conn: &Connection) -> Result<Vec<SocialPlatform>, String> {
     init(conn)?;
-    let mut stmt = conn.prepare("SELECT id,name,image_url,url,types,NOT EXISTS(SELECT 1 FROM social_platform_disabled WHERE platform_id=social_platforms.id) FROM social_platforms ORDER BY name COLLATE NOCASE,id").map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare("SELECT id,name,image_url,url,types,NOT EXISTS(SELECT 1 FROM social_platform_disabled WHERE platform_id=social_platforms.id),style_guide FROM social_platforms ORDER BY name COLLATE NOCASE,id").map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |row| {
             Ok((
@@ -721,11 +732,13 @@ fn load_platforms(conn: &Connection) -> Result<Vec<SocialPlatform>, String> {
                 row.get(3)?,
                 row.get::<_, String>(4)?,
                 row.get::<_, bool>(5)?,
+                row.get::<_, String>(6)?,
             ))
         })
         .map_err(|e| e.to_string())?;
     rows.map(|row| {
-        let (id, name, image_url, url, types, enabled) = row.map_err(|e| e.to_string())?;
+        let (id, name, image_url, url, types, enabled, style_guide) =
+            row.map_err(|e| e.to_string())?;
         Ok(SocialPlatform {
             id,
             name,
@@ -733,6 +746,7 @@ fn load_platforms(conn: &Connection) -> Result<Vec<SocialPlatform>, String> {
             url,
             types: serde_json::from_str(&types).map_err(|e| format!("平台类型读取失败：{e}"))?,
             enabled,
+            style_guide,
         })
     })
     .collect()
@@ -754,19 +768,23 @@ fn save_platform(conn: &Connection, item: &SocialPlatform) -> Result<i64, String
     {
         return Err("请选择适用类型".into());
     }
+    let style_guide = item.style_guide.trim();
+    if style_guide.len() > 20_000 {
+        return Err("写作风格说明过长".into());
+    }
     let types = serde_json::to_string(&item.types).map_err(|e| e.to_string())?;
     if item.id == 0 {
         conn.execute(
-            "INSERT INTO social_platforms(name,image_url,url,types) VALUES(?1,?2,?3,?4)",
-            params![name, image_url, url, types],
+            "INSERT INTO social_platforms(name,image_url,url,types,style_guide) VALUES(?1,?2,?3,?4,?5)",
+            params![name, image_url, url, types, style_guide],
         )
         .map_err(|e| e.to_string())?;
         Ok(conn.last_insert_rowid())
     } else {
         if conn
             .execute(
-                "UPDATE social_platforms SET name=?1,image_url=?2,url=?3,types=?4 WHERE id=?5",
-                params![name, image_url, url, types, item.id],
+                "UPDATE social_platforms SET name=?1,image_url=?2,url=?3,types=?4,style_guide=?5 WHERE id=?6",
+                params![name, image_url, url, types, style_guide, item.id],
             )
             .map_err(|e| e.to_string())?
             == 0
@@ -951,6 +969,50 @@ fn seed_social_platforms(conn: &Connection) -> Result<(), String> {
         }
         tx.execute(
             "INSERT INTO social_platform_metadata(key) VALUES('platform_selection_v1')",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let style_seeded = tx
+        .query_row(
+            "SELECT 1 FROM social_platform_metadata WHERE key='style_guides_v1'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .is_some();
+    if !style_seeded {
+        for (name, style) in [
+            (
+                "微信公众号",
+                "适合长文深度阅读，逻辑清楚、分段自然，小标题概括核心观点，少空话和套话。",
+            ),
+            (
+                "小红书",
+                "口语化、具体分享视角，开头直接给结论或真实场景，多用短段落和要点，结尾带 3-5 个相关话题标签，不要过度堆砌表情和感叹号。",
+            ),
+            (
+                "X",
+                "简洁直接，第一句亮出核心观点或结论，单条简短或分点串推，少铺垫、多具体事实。",
+            ),
+            (
+                "知乎",
+                "理性、有论据的回答或专栏风格，先给结论再展开推理、数据和具体案例。",
+            ),
+            (
+                "今日头条",
+                "通俗易懂、节奏紧凑，开头抓核心冲突或实用信息，段落短小方便手机阅读。",
+            ),
+        ] {
+            tx.execute(
+                "UPDATE social_platforms SET style_guide=?1 WHERE name=?2 AND style_guide=''",
+                params![style, name],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.execute(
+            "INSERT INTO social_platform_metadata(key) VALUES('style_guides_v1')",
             [],
         )
         .map_err(|e| e.to_string())?;
@@ -1696,6 +1758,7 @@ mod tests {
             url: "https://example.com/publish".into(),
             types: vec!["article".into()],
             enabled: true,
+            style_guide: String::new(),
         };
         save_platform(&conn, &custom).unwrap();
         seed_social_platforms(&conn).unwrap();
@@ -1727,6 +1790,7 @@ mod tests {
             url: "https://example.com/".into(),
             types: vec!["article".into()],
             enabled: true,
+            style_guide: String::new(),
         };
         let id = save_platform(&conn, &custom).unwrap();
         seed_social_platforms(&conn).unwrap();
@@ -1804,6 +1868,7 @@ mod tests {
             url: "https://example.com/publish".into(),
             types: vec!["article".into(), "video".into()],
             enabled: true,
+            style_guide: "简洁直接".into(),
         };
         let id = save_platform(&conn, &platform).unwrap();
         let saved = load_platforms(&conn).unwrap();
