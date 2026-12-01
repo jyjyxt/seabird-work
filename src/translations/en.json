@@ -575,5 +575,15 @@
   "发送到草稿箱": "Send to draft box",
   "发送中…": "Sending…",
   "发布失败：{0}": "Publish failed: {0}",
-  "已保存到公众号草稿箱：{0}": "Saved to WeChat Official Account drafts: {0}"
+  "已保存到公众号草稿箱：{0}": "Saved to WeChat Official Account drafts: {0}",
+  "风格平台": "Style platforms",
+  "勾选文章写作时支持的风格平台。": "Select the style platforms supported when writing articles.",
+  "{0}（已有内容）": "{0} (has content)",
+  "文章平台版本": "Article platform versions",
+  "原稿": "Original",
+  "还没有 {0} 版本，可以直接按该平台风格生成，或手动编写。": "No {0} version yet. Generate one in this platform's style or write it manually.",
+  "生成 {0} 风格文章": "Generate {0} version",
+  "写作风格": "Writing style",
+  "写下该平台的语气、结构要求，也可贴 1-2 段范文": "Describe the tone and structure for this platform, or paste 1-2 sample paragraphs.",
+  "应用内可用": "Available in app"
 }

@@ -1,7 +1,7 @@
 import { useI18n } from './i18n';
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Check, ExternalLink, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
+import { Check, Layers, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
 import wechatIcon from './assets/platforms/wechat.svg';
 import zhihuIcon from './assets/platforms/zhihu.svg';
 import xiaohongshuIcon from './assets/platforms/xiaohongshu.svg';
@@ -24,7 +24,7 @@ import { useTransientMessage } from './useTransientMessage';
 type Kind = 'article' | 'image' | 'video';
 export type SocialPlatform = { id: number; name: string; image_url: string; url: string; types: Kind[]; enabled?: boolean; style_guide?: string };
 type Platform = SocialPlatform;
-type Props = { desktop: boolean; mode: 'settings' | 'article'; onLookup?: (url: string) => Promise<{ name: string; image_url: string }>; onStopLookup?: () => void; onSettings?: () => void; onPublish?: (platforms: Platform[]) => Promise<string | void> };
+type Props = { desktop: boolean; mode: 'settings' | 'article'; activePlatform?: string; filledPlatforms?: string[]; onSelectPlatform?: (platform: string) => void; onLookup?: (url: string) => Promise<{ name: string; image_url: string }>; onStopLookup?: () => void; onSettings?: () => void; onPublish?: (platforms: Platform[]) => Promise<string | void> };
 const previewKey = 'seabird-social-platforms-preview';
 const defaultStyleGuides: Record<string, string> = {
   微信公众号: '适合长文深度阅读，逻辑清楚、分段自然，小标题概括核心观点，少空话和套话。',
@@ -102,29 +102,20 @@ function Icon({ platform }: { platform: Platform }) {
   return <span className="social-icon">{failed ? platform.name.slice(0, 1) : <img src={bundledIcons[platform.image_url] || platform.image_url} alt="" onError={() => setFailed(true)}/>}</span>;
 }
 
-export default function SocialPlatforms({ desktop, mode, onLookup, onStopLookup, onSettings, onPublish }: Props) {
+export default function SocialPlatforms({ desktop, mode, activePlatform, filledPlatforms = [], onSelectPlatform, onLookup, onStopLookup, onSettings }: Props) {
   const { t, tError, language } = useI18n();
   const displayName = (item: Platform) => previewDefaults.some(p => p.name === item.name && p.image_url === item.image_url) ? t(item.name) : item.name;
   const kinds: { value: Kind; label: string }[] = [{ value: 'article', label: language === 'zh' ? '文章' : t('文章类型') }, { value: 'image', label: t('图片') }, { value: 'video', label: t('视频') }];
   const [platforms, setPlatforms] = useState<Platform[]>([]);
-  const [selected, setSelected] = useState<number[]>([]);
   const [form, setForm] = useState<Platform | null>(null);
   const [busy, setBusy] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [feedback, setFeedback] = useTransientMessage();
   const [error, setError] = useTransientMessage();
-  const publish = async () => {
-    if (!onPublish || !selected.length || busy) return;
-    setBusy(true); setError(''); setFeedback('');
-    try { const result = await onPublish(articlePlatforms.filter(item => selected.includes(item.id))); if (result) setFeedback(result); }
-    catch (e) { setError(t("发布失败：{0}", tError(e))); }
-    finally { setBusy(false); }
-  };
   const load = async () => {
     const items = await loadSocialPlatforms(desktop);
     setPlatforms(items);
-    setSelected(current => current.filter(id => items.some(item => item.id === id && item.enabled !== false && item.types.includes('article'))));
   };
   useEffect(() => { const refresh = () => void load().catch(e => setError(t("无法读取平台：{0}", tError(e)))); refresh(); window.addEventListener('seabird-platforms-changed', refresh); return () => window.removeEventListener('seabird-platforms-changed', refresh); }, [desktop]);
   const findDetails = async () => {
@@ -179,14 +170,13 @@ export default function SocialPlatforms({ desktop, mode, onLookup, onStopLookup,
     } catch (e) { setError(t("删除平台失败：{0}", tError(e))); } finally { setBusy(false); }
   };
   const articlePlatforms = platforms.filter(item => item.enabled !== false && item.types.includes('article'));
-  const allArticleSelected = articlePlatforms.length > 0 && articlePlatforms.every(item => selected.includes(item.id));
+  const filledSet = new Set(filledPlatforms);
   const allEnabled = platforms.length > 0 && platforms.every(item => item.enabled !== false);
-  return <section className={`social-platforms${mode === 'settings' ? ' social-platforms-settings' : ''}`} aria-label={t("发布平台")}>
-    {mode === 'article' ? <><div className="content-aside-title"><ExternalLink size={15}/><b>{t("发布平台")}</b><button type="button" className="social-select-all" disabled={!articlePlatforms.length || busy} onClick={() => setSelected(allArticleSelected ? [] : articlePlatforms.map(item => item.id))}>{allArticleSelected ? t("取消全选") : t("全选")}</button><button type="button" className="social-manage" onClick={onSettings}><Settings2 size={13}/> {t("设置")}</button></div>
-      {articlePlatforms.length ? <div className="social-options">{articlePlatforms.map(item => <label className="social-option" key={item.id} title={displayName(item)}><input type="checkbox" aria-label={displayName(item)} checked={selected.includes(item.id)} onChange={e => setSelected(current => e.target.checked ? [...current, item.id] : current.filter(id => id !== item.id))}/><Icon platform={item}/>{selected.includes(item.id) && <span className="social-check" aria-hidden="true"><Check size={9} strokeWidth={3}/></span>}</label>)}</div> : <p>{t("没有启用适用于文章的平台，请前往设置选择。")}</p>}
-      <button type="button" className="content-primary social-publish" disabled={!selected.length || busy || !onPublish} onClick={() => void publish()}>{busy ? t("发送中…") : t("发送到草稿箱")}</button>
+  return <section className={`social-platforms${mode === 'settings' ? ' social-platforms-settings' : ''}`} aria-label={t("风格平台")}>
+    {mode === 'article' ? <><div className="content-aside-title"><Layers size={15}/><b>{t("风格平台")}</b><button type="button" className="social-manage" onClick={onSettings}><Settings2 size={13}/> {t("设置")}</button></div>
+      {articlePlatforms.length ? <div className="social-options">{articlePlatforms.map(item => { const active = activePlatform === item.name; const filled = filledSet.has(item.name); const label = displayName(item); return <button type="button" className={`social-option${active ? ' is-active' : ''}${filled ? ' has-content' : ''}`} key={item.id} aria-label={label} aria-pressed={active} title={filled ? t("{0}（已有内容）", label) : label} onClick={() => onSelectPlatform?.(item.name)}><Icon platform={item}/>{filled && <span className="social-check" aria-hidden="true"><Check size={9} strokeWidth={3}/></span>}</button>; })}</div> : <p>{t("没有启用适用于文章的平台，请前往设置选择。")}</p>}
     </> : <>
-      <div className="section-head"><div><h2>{t("发布平台")}</h2><p>{t("勾选需要显示在发布页面的平台。")}</p></div><button type="button" className="social-select-all" disabled={!platforms.length || busy || lookingUp || !!form} onClick={() => void setEnabled(platforms, !allEnabled)}>{allEnabled ? t("取消全选") : t("全选")}</button></div>
+      <div className="section-head"><div><h2>{t("风格平台")}</h2><p>{t("勾选文章写作时支持的风格平台。")}</p></div><button type="button" className="social-select-all" disabled={!platforms.length || busy || lookingUp || !!form} onClick={() => void setEnabled(platforms, !allEnabled)}>{allEnabled ? t("取消全选") : t("全选")}</button></div>
       <div className="social-admin-list">{platforms.map(item => <div className="social-admin-row" key={item.id}><label title={t("{0}（{1}）", displayName(item), kinds.filter(k => item.types.includes(k.value)).map(k => k.label).join(t("、")))}><input type="checkbox" aria-label={t("显示 {0}", displayName(item))} checked={item.enabled !== false} disabled={busy || lookingUp || !!form} onChange={e => void setEnabled([item], e.target.checked)}/><Icon platform={item}/><b>{displayName(item)}</b></label><button type="button" aria-label={t("编辑平台 {0}", displayName(item))} title={t("编辑")} disabled={busy || lookingUp} onClick={() => { setShowDetails(true); setForm({ ...item, types: [...item.types] }); setError(''); setFeedback(''); }}><Pencil size={13}/></button></div>)}</div>
       {!form && <button type="button" className="content-link social-add" onClick={() => { setShowDetails(false); setForm(empty()); setError(''); setFeedback(''); }}><Plus size={14}/> {t("添加平台")}</button>}
       {form && <div className="social-form">
