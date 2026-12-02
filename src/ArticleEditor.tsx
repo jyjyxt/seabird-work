@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Heading2, Heading3, ImagePlus, Sparkles, Video } from 'lucide-react';
-import { articleMarkdown, articleMediaLink, mediaFileUrl, styledArticleHtml } from './articleFormat';
+import { articleCopyHtml, articleMarkdown, articleMediaLink, mediaFileUrl, styledArticleHtml } from './articleFormat';
 import { resolveArticleStyle, type ArticleStyleId, type CustomArticleStyleRecord } from './articleStyles';
 import { copyFormattedArticle } from './articleClipboard';
 import { useTransientMessage } from './useTransientMessage';
@@ -99,11 +99,20 @@ export default function ArticleEditor({ root, busy, articleId, title, body, styl
   };
   const copy = async (format: 'formatted' | 'markdown' | 'html') => {
     try {
-      const styled = format === 'markdown' ? '' : styledArticleHtml(title, body, styleId, undefined, customStyles);
-      if (format === 'formatted') await copyFormattedArticle(styled);
-      else await navigator.clipboard.writeText(format === 'markdown' ? articleMarkdown(title, body) : styled);
-      const label = format === 'formatted' ? t('文章') : format === 'markdown' ? 'Markdown' : 'HTML';
-      onMessage(t("已复制 {0}{1}", label, /file:\/\//i.test(body) ? t('；本地文件需另行上传') : ''));
+      const isSemanticBody = activeStyle.copyMode === 'semantic-body';
+      const html = format === 'markdown' ? '' : articleCopyHtml(title, body, styleId, customStyles);
+      if (format === 'formatted') {
+        await copyFormattedArticle(html, (value, plainText) => invoke<boolean>('content_copy_html', { html: value, plainText }));
+      } else {
+        await navigator.clipboard.writeText(format === 'markdown' ? articleMarkdown(title, body) : html);
+      }
+      const localFileNote = /file:\/\//i.test(body) ? t('；本地文件需另行上传') : '';
+      if (format === 'formatted' && isSemanticBody) {
+        onMessage(t('已复制正文（{0}格式）{1}', activeStyle.custom ? activeStyle.name : t(activeStyle.name), localFileNote));
+      } else {
+        const label = format === 'formatted' ? t('文章') : format === 'markdown' ? 'Markdown' : 'HTML';
+        onMessage(t("已复制 {0}{1}", label, localFileNote));
+      }
     } catch { onError(t("复制失败，请检查剪贴板权限。")); }
   };
   const previewFile = useCallback((url: string) => {
@@ -132,7 +141,7 @@ export default function ArticleEditor({ root, busy, articleId, title, body, styl
       <button type="button" onMouseDown={e => e.preventDefault()} disabled={!hasSelection} onClick={() => { const range = selection(); const text = currentBody.current.slice(range.start, range.end); if (text) onEditSelection({ ...range, text }, currentBody.current); }}><Sparkles size={16}/> {t("修改选中内容")}</button></>}
       <span className="article-editor-spacer"/>
       {!preview && styleTrigger}
-      <button type="button" onClick={() => void copy('formatted')}>{t("复制文章")}</button>
+      <button type="button" onClick={() => void copy('formatted')}>{activeStyle.copyMode === 'semantic-body' ? t("复制正文") : t("复制文章")}</button>
       <button type="button" onClick={() => void copy('markdown')}>{t("复制 Markdown")}</button>
       <button type="button" onClick={() => void copy('html')}>{t("复制 HTML")}</button>
     </div>

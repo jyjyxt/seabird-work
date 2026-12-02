@@ -728,5 +728,10 @@
   "{0} 已有内容，应用原稿将覆盖当前版本，确定继续吗？": "{0} already has content. Applying the original draft will overwrite it. Continue?",
   "{0} 已有内容，应用原稿将覆盖这些版本，确定继续吗？": "{0} already have content. Applying the original draft will overwrite them. Continue?",
   "已将原稿应用到 {0}": "Applied original draft to {0}",
-  "已将原稿应用到：{0}": "Applied original draft to: {0}"
+  "已将原稿应用到：{0}": "Applied original draft to: {0}",
+  "X 文章": "X Article",
+  "干净语义格式，仅复制正文并保留 X Articles 排版": "Clean semantic format; copies body only for X Articles",
+  "复制正文": "Copy body",
+  "已复制正文（{0}格式）{1}": "Copied body ({0}){1}",
+  "仅复制正文为干净富文本，适合粘贴到 X 文章": "Copies body only as clean rich text for X Articles."
 }

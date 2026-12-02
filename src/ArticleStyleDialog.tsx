@@ -145,7 +145,7 @@ export default function ArticleStyleDialog({ currentStyle, customStyles, title, 
       </div>
       <div className="style-dialog-footer">
         <div className="style-dialog-footer-left">
-          <span>{t('复制文章到公众号时会保留此风格')}</span>
+          <span>{activeStyle.copyMode === 'semantic-body' ? t('仅复制正文为干净富文本，适合粘贴到 X 文章') : t('复制文章到公众号时会保留此风格')}</span>
           {onManage && <button type="button" className="content-link" onClick={onManage}>{t('管理或新建风格')}</button>}
         </div>
         <div className="style-dialog-actions">

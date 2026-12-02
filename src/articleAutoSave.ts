@@ -1,4 +1,4 @@
-export type Article = { id: number; title: string; body: string; tags: string; versions: Record<string, { title: string; body: string }>; material_ids: number[]; cover: { path: string; name: string; kind: string } | null; style?: string; updated_at: string };
+export type Article = { id: number; title: string; body: string; tags: string; versions: Record<string, { title: string; body: string; style?: string }>; material_ids: number[]; cover: { path: string; name: string; kind: string } | null; style?: string; updated_at: string };
 
 export function canAutoSaveArticle(article: Article | null, snapshot: string, blocked: boolean): article is Article {
   return !blocked && !!article && article.id > 0 && !!article.title.trim() && JSON.stringify(article) !== snapshot;
@@ -9,7 +9,7 @@ export function startArticleAutoSave(tick: () => void): () => void {
   return () => globalThis.clearInterval(timer);
 }
 
-const normalizedVersions = (article: Article) => Object.keys(article.versions).sort().map(key => [key, article.versions[key].title, article.versions[key].body]);
+const normalizedVersions = (article: Article) => Object.keys(article.versions).sort().map(key => [key, article.versions[key].title, article.versions[key].body, article.versions[key].style || '']);
 
 // A later external write must not become the expected version for the next save.
 export function isSavedArticle(submitted: Article, saved: Article): boolean {

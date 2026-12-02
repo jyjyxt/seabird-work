@@ -216,3 +216,110 @@ export function styledArticleHtml(
   const content = heading + markdown.parse(body, { async: false });
   return `<section style="${containerStyle}">\n${content}</section>`;
 }
+
+function unwrapBlockParagraphs(html: string): string {
+  return html
+    .trim()
+    .replace(/<\/p>\s*<p>/g, '<br>')
+    .replace(/^<p>/, '')
+    .replace(/<\/p>$/, '')
+    .replace(/<p>([\s\S]*?)<\/p>/g, '$1')
+    .trim();
+}
+
+// Clean semantic HTML without wrapper <section> or inline styles, tailored for X Articles (Draft.js) body pasting.
+export function semanticArticleHtml(body: string): string {
+  const webUrl = (url: string, link = false) => {
+    const safe = safeUrl(url, link);
+    if (!safe) return '';
+    if (!link && /^file:/i.test(safe)) return '';
+    return safe;
+  };
+  const renderer = new Renderer();
+
+  renderer.html = ({ text }) => escapeHtml(text);
+  renderer.heading = function ({ tokens, depth }: Tokens.Heading) {
+    const tag = depth <= 2 ? 'h2' : 'h3';
+    return `<${tag}>${this.parser.parseInline(tokens)}</${tag}>\n`;
+  };
+  renderer.paragraph = function ({ tokens }: Tokens.Paragraph) {
+    const text = this.parser.parseInline(tokens).trim();
+    return text ? `<p>${text}</p>\n` : '';
+  };
+  renderer.strong = function ({ tokens }: Tokens.Strong) {
+    return `<strong>${this.parser.parseInline(tokens)}</strong>`;
+  };
+  renderer.em = function ({ tokens }: Tokens.Em) {
+    return `<em>${this.parser.parseInline(tokens)}</em>`;
+  };
+  renderer.del = function ({ tokens }: Tokens.Del) {
+    return `<del>${this.parser.parseInline(tokens)}</del>`;
+  };
+  renderer.link = function ({ href, title: linkTitle, tokens }: Tokens.Link) {
+    const text = this.parser.parseInline(tokens);
+    const target = webUrl(href, true);
+    return target ? `<a href="${escapeHtml(target)}"${linkTitle ? ` title="${escapeHtml(linkTitle)}"` : ''}>${text}</a>` : text;
+  };
+  renderer.image = ({ href, text, title: imgTitle }: Tokens.Image) => {
+    const src = webUrl(href);
+    return src ? `<img src="${escapeHtml(src)}" alt="${escapeHtml(text)}"${imgTitle ? ` title="${escapeHtml(imgTitle)}"` : ''}>` : '';
+  };
+  renderer.blockquote = function ({ tokens }: Tokens.Blockquote) {
+    const inner = unwrapBlockParagraphs(this.parser.parse(tokens));
+    return inner ? `<blockquote>${inner}</blockquote>\n` : '';
+  };
+  renderer.list = function (token: Tokens.List) {
+    const items = token.items.map(item => this.listitem(item)).join('');
+    const tag = token.ordered ? 'ol' : 'ul';
+    const startAttr = token.ordered && token.start !== 1 && token.start !== '' ? ` start="${token.start}"` : '';
+    return `<${tag}${startAttr}>\n${items}</${tag}>\n`;
+  };
+  renderer.checkbox = ({ checked }: Tokens.Checkbox) => (checked ? '☑' : '☐');
+  renderer.listitem = function (item: Tokens.ListItem) {
+    const parsed = this.parser.parse(item.tokens, !!item.loose);
+    const nestedListIndex = parsed.search(/<(?:ul|ol)\b/);
+    const content = nestedListIndex === -1
+      ? unwrapBlockParagraphs(parsed)
+      : `${unwrapBlockParagraphs(parsed.slice(0, nestedListIndex))}\n${parsed.slice(nestedListIndex).trim()}`;
+    const prefix = item.task ? `${this.checkbox({ checked: !!item.checked })} ` : '';
+    return `<li>${prefix}${content}</li>\n`;
+  };
+  renderer.codespan = ({ text }: Tokens.Codespan) => `<code>${escapeHtml(text)}</code>`;
+  renderer.code = ({ text, escaped }: Tokens.Code) => {
+    const code = text.replace(/\n$/, '');
+    return `<pre><code>${escaped ? code : escapeHtml(code)}</code></pre>\n`;
+  };
+  renderer.hr = () => '<hr>\n';
+  renderer.table = function (token: Tokens.Table) {
+    const header = token.header.map(cell => `<strong>${this.parser.parseInline(cell.tokens).trim()}</strong>`).join(' | ');
+    const rows = token.rows.map(row => row.map(cell => this.parser.parseInline(cell.tokens).trim()).join(' | '));
+    const lines = [header, ...rows].filter(Boolean);
+    return lines.length ? `<p>${lines.join('<br>')}</p>\n` : '';
+  };
+
+  const markdown = new Marked({ renderer, gfm: true, breaks: true });
+  markdown.use({
+    extensions: [{
+      name: 'articleVideo',
+      level: 'inline' as const,
+      start(src: string) { return src.indexOf('<video '); },
+      tokenizer(src: string) {
+        const match = /^<video controls src="([^"<>]+)"><\/video>/.exec(src);
+        if (match) return { type: 'articleVideo', raw: match[0], src: match[1] };
+      },
+      renderer() { return ''; },
+    }],
+  });
+  return markdown.parse(body, { async: false }).trim();
+}
+
+export function articleCopyHtml(
+  title: string,
+  body: string,
+  styleOrId?: string | ArticleStylePreset | null,
+  customStyles: CustomArticleStyleRecord[] = [],
+): string {
+  const preset = styleOrId && typeof styleOrId === 'object' ? styleOrId : resolveArticleStyle(styleOrId, customStyles);
+  if (preset.copyMode === 'semantic-body') return semanticArticleHtml(body);
+  return styledArticleHtml(title, body, preset, undefined, customStyles);
+}

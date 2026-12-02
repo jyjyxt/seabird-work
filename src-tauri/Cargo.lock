@@ -3117,6 +3117,8 @@ dependencies = [
  "dirs",
  "image",
  "libc",
+ "objc2-app-kit",
+ "objc2-foundation",
  "percent-encoding",
  "reqwest",
  "rusqlite",

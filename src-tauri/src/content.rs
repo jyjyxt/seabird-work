@@ -20,6 +20,47 @@ pub async fn content_open_url(url: String) -> Result<(), String> {
         .map_err(|e| format!("无法打开链接：{e}"))?
 }
 
+fn clipboard_html_document(html: &str) -> String {
+    let trimmed = html.trim_start();
+    if trimmed.starts_with("<!DOCTYPE")
+        || trimmed.starts_with("<!doctype")
+        || trimmed.starts_with("<html")
+        || trimmed.starts_with("<HTML")
+    {
+        html.to_string()
+    } else {
+        format!(
+            "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><!--StartFragment-->{html}<!--EndFragment--></body></html>"
+        )
+    }
+}
+
+#[tauri::command]
+pub fn content_copy_html(html: String, plain_text: String) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypeString};
+        use objc2_foundation::NSString;
+
+        let document = clipboard_html_document(&html);
+        let pasteboard = NSPasteboard::generalPasteboard();
+        pasteboard.clearContents();
+        let html_value = NSString::from_str(&document);
+        let text_value = NSString::from_str(&plain_text);
+        let ok_html = pasteboard.setString_forType(&html_value, unsafe { NSPasteboardTypeHTML });
+        let ok_text = pasteboard.setString_forType(&text_value, unsafe { NSPasteboardTypeString });
+        if !ok_html || !ok_text {
+            return Err("无法写入系统剪贴板".into());
+        }
+        Ok(true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (html, plain_text);
+        Ok(false)
+    }
+}
+
 pub(crate) fn open_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut command = std::process::Command::new("open");
@@ -77,6 +118,8 @@ pub struct Material {
 pub struct Version {
     pub title: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub style: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Article {
@@ -2152,6 +2195,7 @@ mod tests {
             Version {
                 title: "标题".into(),
                 body: "平台正文".into(),
+                ..Default::default()
             },
         );
         save_article(
@@ -2694,6 +2738,7 @@ mod tests {
             Version {
                 title: "标题".into(),
                 body: "正文".into(),
+                ..Default::default()
             },
         );
         let a = Article {
@@ -2776,5 +2821,23 @@ mod tests {
         remove_article_style(&db, &created.id).unwrap();
         assert!(load_article_styles(&db).unwrap().is_empty());
         assert!(remove_article_style(&db, &created.id).is_err());
+    }
+
+    #[test]
+    fn clipboard_html_wraps_fragments_with_utf8_and_preserves_version_style_compat() {
+        let wrapped = clipboard_html_document("<h2>标题</h2><p>正文</p>");
+        assert!(wrapped.contains("<meta charset=\"utf-8\">"));
+        assert!(wrapped.contains("<!--StartFragment--><h2>标题</h2><p>正文</p><!--EndFragment-->"));
+
+        let full = "<!DOCTYPE html><html><body><p>ok</p></body></html>";
+        assert_eq!(clipboard_html_document(full), full);
+
+        let legacy: Version = serde_json::from_str(r#"{"title":"T","body":"B"}"#).unwrap();
+        assert_eq!(legacy.style, "");
+        assert_eq!(serde_json::to_string(&legacy).unwrap(), r#"{"title":"T","body":"B"}"#);
+
+        let styled: Version = serde_json::from_str(r#"{"title":"T","body":"B","style":"apple-light"}"#).unwrap();
+        assert_eq!(styled.style, "apple-light");
+        assert!(serde_json::to_string(&styled).unwrap().contains(r#""style":"apple-light""#));
     }
 }

@@ -1,4 +1,6 @@
-export async function copyFormattedArticle(html: string): Promise<void> {
+export type NativeHtmlClipboardWriter = (html: string, plainText: string) => Promise<boolean>;
+
+export async function copyFormattedArticle(html: string, nativeWriter?: NativeHtmlClipboardWriter): Promise<void> {
   const content = document.createElement('div');
   content.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;pointer-events:none';
   content.innerHTML = html;
@@ -6,6 +8,13 @@ export async function copyFormattedArticle(html: string): Promise<void> {
   let plainText: string;
   try {
     plainText = content.innerText;
+    if (nativeWriter) {
+      try {
+        if (await nativeWriter(html, plainText)) return;
+      } catch {
+        // Fall back to web clipboard APIs if native clipboard write fails.
+      }
+    }
     if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
       try {
         await navigator.clipboard.write([new ClipboardItem({

@@ -6,7 +6,9 @@ import {
   isVersionSameAsOriginal,
   overwrittenPlatforms,
   readVersion,
+  resolveVersionStyle,
   writeVersion,
+  writeVersionStyle,
 } from '../src/articleVersions.ts';
 
 const baseArticle = {
@@ -68,4 +70,27 @@ test('does not apply when original draft is empty', () => {
   const result = applyOriginalToPlatforms(emptyOriginal, ['X']);
   assert.deepEqual(result.applied, []);
   assert.equal(result.article, emptyOriginal);
+});
+
+test('defaults X platform to X Article style without overriding article style for other platforms', () => {
+  const warmArticle = { ...baseArticle, style: 'claude-warm' };
+  assert.equal(resolveVersionStyle(warmArticle, 'original').id, 'claude-warm');
+  assert.equal(resolveVersionStyle(warmArticle, '微信公众号').id, 'claude-warm');
+  assert.equal(resolveVersionStyle(warmArticle, 'X').id, 'x-article');
+
+  const withX = applyOriginalToPlatforms(warmArticle, ['X']).article;
+  const customXStyle = writeVersionStyle(withX, 'X', 'apple-light');
+  assert.equal(resolveVersionStyle(customXStyle, 'X').id, 'apple-light');
+  assert.equal(resolveVersionStyle(customXStyle, 'original').id, 'claude-warm');
+  assert.equal(customXStyle.versions.X.style, 'apple-light');
+
+  // Re-applying original preserves an explicit platform style override.
+  const updatedOriginal = { ...customXStyle, body: '原稿更新内容' };
+  const synced = applyOriginalToPlatforms(updatedOriginal, ['X']).article;
+  assert.equal(synced.versions.X.style, 'apple-light');
+
+  // Switching X back to its default clears redundant stored style override.
+  const resetX = writeVersionStyle(synced, 'X', 'x-article');
+  assert.equal(resetX.versions.X.style, undefined);
+  assert.equal(resolveVersionStyle(resetX, 'X').id, 'x-article');
 });

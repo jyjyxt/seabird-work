@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { articleMediaLink, articleImages, styledArticleHtml } from '../src/articleFormat.ts';
+import { articleCopyHtml, articleMediaLink, articleImages, semanticArticleHtml, styledArticleHtml } from '../src/articleFormat.ts';
 import {
   allArticleStyles,
   ARTICLE_STYLES,
@@ -148,4 +148,68 @@ test('builds, resolves, renders, and exports/imports custom styles safely', () =
   assert.equal(imported.config.accentColor, '#c41e3a');
   assert.equal(parseImportedStyleJson('not json'), null);
   assert.equal(parseImportedStyleJson('{"name":"","config":{}}'), null);
+});
+
+test('renders clean body-only semantic HTML for X Article style', () => {
+  const body = [
+    '# 一级小标题',
+    '',
+    '## 二级小标题',
+    '',
+    '### 三级小标题',
+    '',
+    '正文含 **加粗**、*斜体*、~~删除~~、`code` 和 [链接](https://example.com)。',
+    '',
+    '> 第一段引用',
+    '>',
+    '> 第二段引用',
+    '',
+    '- 列表一',
+    '',
+    '- 列表二',
+    '',
+    '```ts',
+    'const x = 1 < 2;',
+    '```',
+    '',
+    '| 列A | 列B |',
+    '| :--- | :--- |',
+    '| 1 | 2 |',
+    '',
+    '![本地图](<file:///tmp/local.png>)',
+    '',
+    '![外链图](https://example.com/pic.png)',
+    '',
+    '<script>alert(1)</script>',
+  ].join('\n');
+
+  const html = articleCopyHtml('文章主标题不应出现', body, 'x-article');
+  assert.equal(html, semanticArticleHtml(body));
+  assert.doesNotMatch(html, /文章主标题不应出现/);
+  assert.doesNotMatch(html, /<section\b/);
+  assert.doesNotMatch(html, /\bstyle="/);
+  assert.doesNotMatch(html, /<h1\b/);
+  assert.match(html, /<h2>一级小标题<\/h2>/);
+  assert.match(html, /<h2>二级小标题<\/h2>/);
+  assert.match(html, /<h3>三级小标题<\/h3>/);
+  assert.match(html, /<strong>加粗<\/strong>/);
+  assert.match(html, /<em>斜体<\/em>/);
+  assert.match(html, /<del>删除<\/del>/);
+  assert.match(html, /<code>code<\/code>/);
+  assert.match(html, /<a href="https:\/\/example\.com\/">链接<\/a>/);
+  assert.match(html, /<blockquote>第一段引用<br>第二段引用<\/blockquote>/);
+  assert.match(html, /<ul>\n<li>列表一<\/li>\n<li>列表二<\/li>\n<\/ul>/);
+  assert.doesNotMatch(html, /<li><p>/);
+  assert.match(html, /<pre><code>const x = 1 &lt; 2;<\/code><\/pre>/);
+  assert.match(html, /<p><strong>列A<\/strong> \| <strong>列B<\/strong><br>1 \| 2<\/p>/);
+  assert.doesNotMatch(html, /<table\b/);
+  assert.doesNotMatch(html, /file:\/\//);
+  assert.match(html, /<img src="https:\/\/example\.com\/pic\.png" alt="外链图">/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script>/);
+
+  // Other styles still include styled <section> and <h1> title.
+  const styled = articleCopyHtml('文章主标题', '正文', 'default');
+  assert.match(styled, /^<section style="/);
+  assert.match(styled, /<h1 style="[^"]*">文章主标题<\/h1>/);
 });

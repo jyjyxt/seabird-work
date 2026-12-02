@@ -1,5 +1,6 @@
 export type BuiltInArticleStyleId =
   | 'default'
+  | 'x-article'
   | 'apple-light'
   | 'apple-gray'
   | 'zen'
@@ -11,6 +12,8 @@ export type BuiltInArticleStyleId =
   | 'guardian'
   | 'tech'
   | 'apple-dark';
+
+export type ArticleCopyMode = 'styled' | 'semantic-body';
 
 export type ArticleStyleId = string;
 export type ArticleH2Style = 'left-bar' | 'bottom-line' | 'pill' | 'plain';
@@ -90,6 +93,7 @@ export interface ArticleStylePreset {
   id: ArticleStyleId;
   name: string;
   description: string;
+  copyMode?: ArticleCopyMode;
   custom?: boolean;
   config?: CustomStyleConfig;
   swatch: {
@@ -154,6 +158,55 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       dividerColor: '#e5ebf3',
       imageRadius: '8px',
       accentColor: '#7086c1',
+    },
+  },
+  {
+    id: 'x-article',
+    name: 'X 文章',
+    description: '干净语义格式，仅复制正文并保留 X Articles 排版',
+    copyMode: 'semantic-body',
+    swatch: { background: '#ffffff', accent: '#0f1419', text: '#0f1419' },
+    tokens: {
+      backgroundColor: '#ffffff',
+      surfacePadding: '12px 6px',
+      surfaceRadius: '0',
+      titleFont: SANS_FONT,
+      titleSize: '28px',
+      titleWeight: '800',
+      titleColor: '#0f1419',
+      titleMarginBottom: '22px',
+      h2Font: SANS_FONT,
+      h2Size: '22px',
+      h2Weight: '700',
+      h2Color: '#0f1419',
+      h2Extra: '',
+      h2Style: 'plain',
+      h3Size: '18px',
+      h3Weight: '700',
+      h3Color: '#0f1419',
+      bodyFont: SANS_FONT,
+      bodySize: '16px',
+      bodyColor: '#0f1419',
+      bodyLineHeight: '1.75',
+      paragraphSpacing: '16px',
+      linkColor: '#1d9bf0',
+      strongColor: '#0f1419',
+      emColor: '#536471',
+      blockquoteBorderColor: '#cfd9de',
+      blockquoteBg: '#ffffff',
+      blockquoteColor: '#536471',
+      codeBg: '#eff3f4',
+      codeColor: '#0f1419',
+      codeBlockBg: '#f7f9f9',
+      codeBlockColor: '#0f1419',
+      codeBlockBorder: '#eff3f4',
+      tableBorderColor: '#eff3f4',
+      tableHeaderBg: '#f7f9f9',
+      tableHeaderColor: '#0f1419',
+      tableStripeBg: '#ffffff',
+      dividerColor: '#eff3f4',
+      imageRadius: '12px',
+      accentColor: '#0f1419',
     },
   },
   {
@@ -855,6 +908,10 @@ export function resolveArticleStyle(
 ): ArticleStylePreset {
   const all = allArticleStyles(customStyles);
   return all.find(style => style.id === styleId) || ARTICLE_STYLES[0];
+}
+
+export function defaultStyleForPlatform(platform: string): BuiltInArticleStyleId | null {
+  return platform.trim().toLowerCase() === 'x' ? 'x-article' : null;
 }
 
 export function serializeStyleForExport(preset: ArticleStylePreset): string {
