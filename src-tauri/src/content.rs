@@ -20,6 +20,67 @@ pub async fn content_open_url(url: String) -> Result<(), String> {
         .map_err(|e| format!("无法打开链接：{e}"))?
 }
 
+fn resolve_workspace_media(
+    root: &std::path::Path,
+    raw_path: &str,
+) -> Result<std::path::PathBuf, String> {
+    let Some(dir) = media_directory(root)? else {
+        return Err("找不到本地媒体文件".into());
+    };
+    let candidate = std::path::Path::new(raw_path.trim());
+    let actual = candidate.canonicalize().map_err(|_| "找不到本地媒体文件")?;
+    if actual.parent() != Some(dir.as_path()) || !actual.is_file() {
+        return Err("只能打开当前工作目录中的媒体文件".into());
+    }
+    Ok(actual)
+}
+
+fn reveal_file(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg("-R").arg(path);
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(format!("/select,{}", path.to_string_lossy()));
+        command
+    };
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(path.parent().unwrap_or(path));
+        command
+    };
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    {
+        let status = command
+            .status()
+            .map_err(|e| format!("无法打开文件位置：{e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("无法打开文件位置，请检查系统文件管理器设置".into())
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _ = path;
+        Err("当前系统不支持打开文件位置".into())
+    }
+}
+
+#[tauri::command]
+pub async fn content_reveal_media(root: String, path: String) -> Result<(), String> {
+    let root = crate::workspace::root(&root)?;
+    let target = resolve_workspace_media(&root, &path)?;
+    tauri::async_runtime::spawn_blocking(move || reveal_file(&target))
+        .await
+        .map_err(|e| format!("无法打开文件位置：{e}"))?
+}
+
 fn clipboard_html_document(html: &str) -> String {
     let trimmed = html.trim_start();
     if trimmed.starts_with("<!DOCTYPE")
@@ -2839,5 +2900,31 @@ mod tests {
         let styled: Version = serde_json::from_str(r#"{"title":"T","body":"B","style":"apple-light"}"#).unwrap();
         assert_eq!(styled.style, "apple-light");
         assert!(serde_json::to_string(&styled).unwrap().contains(r#""style":"apple-light""#));
+    }
+
+    #[test]
+    fn resolve_workspace_media_allows_only_files_inside_workspace_media_dir() {
+        let base = std::env::temp_dir().join(format!(
+            "seabird-reveal-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let media_dir = base.join("seabird-media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let canonical_base = base.canonicalize().unwrap();
+        let cover = media_dir.join("cover.png");
+        let outside = base.join("outside.png");
+        std::fs::write(&cover, b"png").unwrap();
+        std::fs::write(&outside, b"png").unwrap();
+
+        let resolved = resolve_workspace_media(&canonical_base, &cover.to_string_lossy()).unwrap();
+        assert_eq!(resolved, cover.canonicalize().unwrap());
+        assert!(resolve_workspace_media(&canonical_base, &outside.to_string_lossy()).is_err());
+        assert!(resolve_workspace_media(&canonical_base, &media_dir.join("missing.png").to_string_lossy()).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

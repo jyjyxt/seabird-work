@@ -566,6 +566,7 @@ pub fn run() {
             backup_path,
             content::content_load,
             content::content_open_url,
+            content::content_reveal_media,
             content::content_copy_html,
             content::content_save_material,
             content::content_save_article,

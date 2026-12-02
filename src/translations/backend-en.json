@@ -113,7 +113,11 @@
     "风格配置格式无效": "Invalid style configuration",
     "风格配置过长": "Style configuration is too long",
     "风格标识无效": "Invalid style identifier",
-    "风格不存在": "Style not found"
+    "风格不存在": "Style not found",
+    "找不到本地媒体文件": "Local media file not found",
+    "只能打开当前工作目录中的媒体文件": "Only media files in the current workspace can be opened",
+    "无法打开文件位置，请检查系统文件管理器设置": "Could not reveal the file. Check your file manager settings",
+    "当前系统不支持打开文件位置": "Revealing files isn't supported on this system"
   },
   "prefixes": {
     "无法读取文章配图：": "Could not read article image: ",

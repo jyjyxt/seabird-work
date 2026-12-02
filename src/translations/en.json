@@ -733,5 +733,8 @@
   "干净语义格式，仅复制正文并保留 X Articles 排版": "Clean semantic format; copies body only for X Articles",
   "复制正文": "Copy body",
   "已复制正文（{0}格式）{1}": "Copied body ({0}){1}",
-  "仅复制正文为干净富文本，适合粘贴到 X 文章": "Copies body only as clean rich text for X Articles."
+  "仅复制正文为干净富文本，适合粘贴到 X 文章": "Copies body only as clean rich text for X Articles.",
+  "在访达中显示": "Reveal in Finder",
+  "打开所在文件夹": "Show in folder",
+  "无法打开封面位置：{0}": "Could not reveal cover: {0}"
 }
