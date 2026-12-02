@@ -12,9 +12,9 @@ import FindReplace from './FindReplace';
 import ArticleStyleDialog from './ArticleStyleDialog';
 
 type MediaFile = { path: string; name: string; kind: 'image' | 'video' };
-type Props = { root: string; desktop: boolean; busy: boolean; articleId: number; title: string; body: string; styleId: ArticleStyleId; customStyles: CustomArticleStyleRecord[]; preview: boolean; onTitle: (value: string) => void; onBody: (value: string) => void; onStyle: (value: ArticleStyleId) => void; onManageStyles: () => void; onBusy: (busy: boolean) => void; onMessage: (value: string) => void; onError: (value: string) => void; onOpenLink: (url: string) => void; isCurrent: () => boolean; onEditSelection: (selection: { start: number; end: number; text: string }, body: string) => void };
+type Props = { root: string; busy: boolean; articleId: number; title: string; body: string; styleId: ArticleStyleId; customStyles: CustomArticleStyleRecord[]; preview: boolean; onTitle: (value: string) => void; onBody: (value: string) => void; onStyle: (value: ArticleStyleId) => void; onManageStyles: () => void; onBusy: (busy: boolean) => void; onMessage: (value: string) => void; onError: (value: string) => void; onOpenLink: (url: string) => void; isCurrent: () => boolean; onEditSelection: (selection: { start: number; end: number; text: string }, body: string) => void };
 
-export default function ArticleEditor({ root, desktop, busy, articleId, title, body, styleId, customStyles, preview, onTitle, onBody, onStyle, onManageStyles, onBusy, onMessage, onError, onOpenLink, isCurrent, onEditSelection }: Props) {
+export default function ArticleEditor({ root, busy, articleId, title, body, styleId, customStyles, preview, onTitle, onBody, onStyle, onManageStyles, onBusy, onMessage, onError, onOpenLink, isCurrent, onEditSelection }: Props) {
   const { t, tError } = useI18n();
   const input = useRef<HTMLTextAreaElement>(null);
   const pastingImage = useRef(false);
@@ -59,7 +59,6 @@ export default function ArticleEditor({ root, desktop, busy, articleId, title, b
   };
   const importFile = async () => {
     if (!mediaPicker) return;
-    if (!desktop) { setMediaError(t("请在桌面应用中添加图片和视频。")); return; }
     const { kind, range, body: originalBody } = mediaPicker;
     onBusy(true);
     try {
@@ -80,7 +79,6 @@ export default function ArticleEditor({ root, desktop, busy, articleId, title, b
     const file = clipboardImage(event.clipboardData);
     if (!file) return;
     event.preventDefault();
-    if (!desktop) { onError(t("请在桌面应用中添加图片和视频。")); return; }
     if (busy || pastingImage.current) { onError(t("正在处理，请稍后再粘贴图片。")); return; }
     if (file.size > 45 * 1024 * 1024) { onError(t("图片超过 45 MB，请选择较小的图片。")); return; }
     const range = { start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd };
@@ -109,10 +107,9 @@ export default function ArticleEditor({ root, desktop, busy, articleId, title, b
     } catch { onError(t("复制失败，请检查剪贴板权限。")); }
   };
   const previewFile = useCallback((url: string) => {
-    if (!desktop) return url;
     const path = decodeURIComponent(new URL(url).pathname).replace(/^\/(\w:)/, '$1');
     return convertFileSrc(path);
-  }, [desktop]);
+  }, []);
   const previewHtml = useMemo(() => {
     if (!preview) return '';
     return styledArticleHtml(title || t('未命名文章'), body, styleId, previewFile, customStyles);

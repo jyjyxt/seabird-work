@@ -106,7 +106,6 @@ export const MONO_FONT = "Menlo, Monaco, Consolas, 'Courier New', monospace";
 
 export const DEFAULT_ARTICLE_STYLE_ID: BuiltInArticleStyleId = 'default';
 export const ARTICLE_STYLE_STORAGE_KEY = 'seabird-article-style';
-export const CUSTOM_STYLES_STORAGE_KEY = 'seabird-custom-article-styles';
 
 export const ARTICLE_STYLES: ArticleStylePreset[] = [
   {

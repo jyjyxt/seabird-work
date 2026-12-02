@@ -122,18 +122,17 @@ pub struct Publication {
 fn init(conn: &Connection) -> Result<(), String> {
     conn.execute_batch("PRAGMA foreign_keys = ON;
         CREATE TABLE IF NOT EXISTS social_platform_metadata (key TEXT PRIMARY KEY);
-        CREATE TABLE IF NOT EXISTS social_platforms (id INTEGER PRIMARY KEY, name TEXT NOT NULL, image_url TEXT NOT NULL, url TEXT NOT NULL, types TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS social_platforms (id INTEGER PRIMARY KEY, name TEXT NOT NULL, image_url TEXT NOT NULL, url TEXT NOT NULL, types TEXT NOT NULL, style_guide TEXT NOT NULL DEFAULT '', sort_order INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS social_platform_disabled (platform_id INTEGER PRIMARY KEY REFERENCES social_platforms(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS article_styles (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', config TEXT NOT NULL, updated_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS content_materials (id INTEGER PRIMARY KEY, root TEXT NOT NULL, title TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', image_url TEXT NOT NULL DEFAULT '', video_url TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE INDEX IF NOT EXISTS content_materials_root_updated ON content_materials(root, updated_at DESC, id DESC);
-        DROP INDEX IF EXISTS content_materials_root;
         CREATE TABLE IF NOT EXISTS content_material_media (material_id INTEGER NOT NULL REFERENCES content_materials(id) ON DELETE CASCADE, path TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(material_id,path));
         CREATE TABLE IF NOT EXISTS content_articles (id INTEGER PRIMARY KEY, root TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', versions TEXT NOT NULL DEFAULT '{}', tags TEXT NOT NULL DEFAULT '', cover TEXT NOT NULL DEFAULT '', style TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE INDEX IF NOT EXISTS content_articles_root_updated ON content_articles(root, updated_at DESC, id DESC);
-        DROP INDEX IF EXISTS content_articles_root;
         CREATE TABLE IF NOT EXISTS content_article_materials (article_id INTEGER NOT NULL REFERENCES content_articles(id) ON DELETE CASCADE, material_id INTEGER NOT NULL REFERENCES content_materials(id) ON DELETE CASCADE, PRIMARY KEY(article_id, material_id));
         CREATE INDEX IF NOT EXISTS content_article_materials_material ON content_article_materials(material_id);
+        CREATE TABLE IF NOT EXISTS content_tags (root TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('article','material')), tag_key TEXT NOT NULL, name TEXT NOT NULL, count INTEGER NOT NULL CHECK(count > 0), PRIMARY KEY(root,kind,tag_key));
         CREATE TABLE IF NOT EXISTS content_publications (id INTEGER PRIMARY KEY, root TEXT NOT NULL, article_id INTEGER NOT NULL REFERENCES content_articles(id) ON DELETE CASCADE, article_title TEXT NOT NULL, published_at INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS content_publications_root_time ON content_publications(root, published_at);
         CREATE INDEX IF NOT EXISTS content_publications_article ON content_publications(article_id);
@@ -143,93 +142,6 @@ fn init(conn: &Connection) -> Result<(), String> {
         CREATE TRIGGER IF NOT EXISTS content_material_suggestion_delete AFTER DELETE ON content_materials BEGIN DELETE FROM content_suggestion_saves WHERE root=OLD.root AND kind='material' AND content_id=OLD.id; END;
         CREATE TRIGGER IF NOT EXISTS content_article_suggestion_delete AFTER DELETE ON content_articles BEGIN DELETE FROM content_suggestion_saves WHERE root=OLD.root AND kind='article' AND content_id=OLD.id; END;")
         .map_err(|e| e.to_string())?;
-    migrate_columns(
-        conn,
-        "social_platforms",
-        &[
-            (
-                "style_guide",
-                "ALTER TABLE social_platforms ADD COLUMN style_guide TEXT NOT NULL DEFAULT ''",
-                "平台风格说明迁移失败",
-            ),
-            (
-                "sort_order",
-                "ALTER TABLE social_platforms ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
-                "平台排序字段迁移失败",
-            ),
-        ],
-    )?;
-    migrate_columns(
-        conn,
-        "content_articles",
-        &[
-            (
-                "tags",
-                "ALTER TABLE content_articles ADD COLUMN tags TEXT NOT NULL DEFAULT ''",
-                "文章标签迁移失败",
-            ),
-            (
-                "cover",
-                "ALTER TABLE content_articles ADD COLUMN cover TEXT NOT NULL DEFAULT ''",
-                "文章封面迁移失败",
-            ),
-            (
-                "style",
-                "ALTER TABLE content_articles ADD COLUMN style TEXT NOT NULL DEFAULT ''",
-                "文章排版风格迁移失败",
-            ),
-        ],
-    )?;
-    migrate_columns(
-        conn,
-        "content_materials",
-        &[
-            (
-                "image_url",
-                "ALTER TABLE content_materials ADD COLUMN image_url TEXT NOT NULL DEFAULT ''",
-                "素材图片链接迁移失败",
-            ),
-            (
-                "video_url",
-                "ALTER TABLE content_materials ADD COLUMN video_url TEXT NOT NULL DEFAULT ''",
-                "素材视频链接迁移失败",
-            ),
-        ],
-    )?;
-    migrate_tags(conn)?;
-    Ok(())
-}
-
-// Check old schemas once per table and tolerate another process completing the migration.
-fn migrate_columns(
-    conn: &Connection,
-    table: &str,
-    migrations: &[(&str, &str, &str)],
-) -> Result<(), String> {
-    let mut stmt = conn
-        .prepare("SELECT name FROM pragma_table_info(?1)")
-        .map_err(|e| e.to_string())?;
-    let columns = stmt
-        .query_map([table], |row| row.get::<_, String>(0))
-        .map_err(|e| e.to_string())?
-        .collect::<Result<std::collections::HashSet<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    for &(column, sql, message) in migrations {
-        if !columns.contains(column) {
-            if let Err(error) = conn.execute(sql, []) {
-                let exists: bool = conn
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
-                        params![table, column],
-                        |row| row.get(0),
-                    )
-                    .map_err(|e| e.to_string())?;
-                if !exists {
-                    return Err(format!("{message}：{error}"));
-                }
-            }
-        }
-    }
     Ok(())
 }
 
@@ -317,43 +229,6 @@ fn update_tag_counts(
         conn.execute("INSERT INTO content_tags(root,kind,tag_key,name,count) VALUES(?1,?2,?3,?4,1) ON CONFLICT(root,kind,tag_key) DO UPDATE SET count=count+1", params![root, kind, key, name]).map_err(|e| e.to_string())?;
     }
     Ok(())
-}
-
-fn migrate_tags(conn: &Connection) -> Result<(), String> {
-    let exists = |db: &Connection| {
-        db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='content_tags')",
-            [],
-            |row| row.get::<_, bool>(0),
-        )
-        .map_err(|e| e.to_string())
-    };
-    if exists(conn)? {
-        return Ok(());
-    }
-    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    if !exists(&tx)? {
-        tx.execute_batch("CREATE TABLE content_tags (root TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('article','material')), tag_key TEXT NOT NULL, name TEXT NOT NULL, count INTEGER NOT NULL CHECK(count > 0), PRIMARY KEY(root,kind,tag_key));").map_err(|e| e.to_string())?;
-        for (table, kind) in [
-            ("content_materials", "material"),
-            ("content_articles", "article"),
-        ] {
-            let mut statement = tx
-                .prepare(&format!("SELECT root,tags FROM {table} WHERE tags<>''"))
-                .map_err(|e| e.to_string())?;
-            let rows = statement
-                .query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })
-                .map_err(|e| e.to_string())?;
-            for row in rows {
-                let (root, tags) = row.map_err(|e| e.to_string())?;
-                update_tag_counts(&tx, &root, kind, "", &tags)?;
-            }
-        }
-    }
-    tx.commit().map_err(|e| e.to_string())
 }
 
 fn load_tags(conn: &Connection, root: &str) -> Result<Vec<ContentTag>, String> {
@@ -856,210 +731,159 @@ fn seed_social_platforms(conn: &Connection) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .is_some();
     if !initialized {
-        for (name, image, url, types) in [
+        for (name, image, url, types, enabled, style_guide) in [
             (
                 "微信公众号",
                 "https://mp.weixin.qq.com/favicon.ico",
                 "https://mp.weixin.qq.com/",
                 r#"["article"]"#,
+                true,
+                "适合长文深度阅读，逻辑清楚、分段自然，小标题概括核心观点，少空话和套话。",
             ),
             (
                 "知乎",
                 "https://www.zhihu.com/favicon.ico",
                 "https://zhuanlan.zhihu.com/write",
                 r#"["article"]"#,
+                true,
+                "理性、有论据的回答或专栏风格，先给结论再展开推理、数据和具体案例。",
             ),
             (
                 "小红书",
                 "https://www.xiaohongshu.com/favicon.ico",
                 "https://creator.xiaohongshu.com/",
                 r#"["article","image","video"]"#,
+                true,
+                "口语化、具体分享视角，开头直接给结论或真实场景，多用短段落和要点，结尾带 3-5 个相关话题标签，不要过度堆砌表情和感叹号。",
             ),
             (
                 "今日头条",
                 "https://www.toutiao.com/favicon.ico",
                 "https://mp.toutiao.com/",
                 r#"["article","image","video"]"#,
+                false,
+                "通俗易懂、节奏紧凑，开头抓核心冲突或实用信息，段落短小方便手机阅读。",
             ),
-        ] {
-            tx.execute("INSERT INTO social_platforms(name,image_url,url,types) SELECT ?1,?2,?3,?4 WHERE NOT EXISTS (SELECT 1 FROM social_platforms WHERE name=?1 OR url=?3)", params![name, image, url, types]).map_err(|e| e.to_string())?;
-        }
-        tx.execute(
-            "INSERT INTO social_platform_metadata(key) VALUES('defaults_v1')",
-            [],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    let international_initialized = tx
-        .query_row(
-            "SELECT 1 FROM social_platform_metadata WHERE key='defaults_v2'",
-            [],
-            |_| Ok(()),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .is_some();
-    if !international_initialized {
-        for (name, image, url, types) in [
             (
                 "X",
                 "https://x.com/favicon.ico",
                 "https://x.com/compose/post",
                 r#"["article","image","video"]"#,
+                true,
+                "简洁直接，第一句亮出核心观点或结论，单条简短或分点串推，少铺垫、多具体事实。",
             ),
             (
                 "Instagram",
                 "https://www.instagram.com/favicon.ico",
                 "https://www.instagram.com/",
                 r#"["article","image","video"]"#,
+                false,
+                "",
             ),
             (
                 "YouTube",
                 "https://www.youtube.com/favicon.ico",
                 "https://studio.youtube.com/",
                 r#"["article","image","video"]"#,
+                true,
+                "",
             ),
             (
                 "Reddit",
                 "https://www.reddit.com/favicon.ico",
                 "https://www.reddit.com/submit",
                 r#"["article","image","video"]"#,
+                false,
+                "",
             ),
             (
                 "LinkedIn",
                 "https://www.linkedin.com/favicon.ico",
                 "https://www.linkedin.com/feed/",
                 r#"["article","image","video"]"#,
+                false,
+                "",
             ),
             (
                 "Facebook",
                 "https://www.facebook.com/favicon.ico",
                 "https://www.facebook.com/",
                 r#"["article","image","video"]"#,
+                false,
+                "",
             ),
             (
                 "TikTok",
                 "https://www.tiktok.com/favicon.ico",
                 "https://www.tiktok.com/upload",
                 r#"["article","image","video"]"#,
+                false,
+                "",
             ),
             (
                 "Threads",
                 "https://www.threads.com/favicon.ico",
                 "https://www.threads.com/",
                 r#"["article","image","video"]"#,
+                false,
+                "",
             ),
             (
                 "微博",
                 "https://weibo.com/favicon.ico",
                 "https://weibo.com/",
                 r#"["article","image","video"]"#,
+                false,
+                "",
             ),
             (
                 "哔哩哔哩",
                 "https://www.bilibili.com/favicon.ico",
                 "https://member.bilibili.com/",
                 r#"["article","image","video"]"#,
+                false,
+                "",
             ),
             (
                 "抖音",
                 "https://www.douyin.com/favicon.ico",
                 "https://creator.douyin.com/",
                 r#"["article","image","video"]"#,
+                false,
+                "",
             ),
             (
                 "Medium",
                 "https://medium.com/favicon.ico",
                 "https://medium.com/new-story",
                 r#"["article","image","video"]"#,
+                false,
+                "",
             ),
             (
                 "Telegram",
                 "https://telegram.org/favicon.ico",
                 "https://web.telegram.org/",
                 r#"["article","image","video"]"#,
-            ),
-        ] {
-            tx.execute("INSERT INTO social_platforms(name,image_url,url,types) SELECT ?1,?2,?3,?4 WHERE NOT EXISTS (SELECT 1 FROM social_platforms WHERE name=?1 OR url=?3)", params![name, image, url, types]).map_err(|e| e.to_string())?;
-        }
-        tx.execute(
-            "INSERT INTO social_platform_metadata(key) VALUES('defaults_v2')",
-            [],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    let selection_initialized = tx
-        .query_row(
-            "SELECT 1 FROM social_platform_metadata WHERE key='platform_selection_v1'",
-            [],
-            |_| Ok(()),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .is_some();
-    if !selection_initialized {
-        for (name, url) in [
-            ("今日头条", "https://mp.toutiao.com/"),
-            ("Instagram", "https://www.instagram.com/"),
-            ("Reddit", "https://www.reddit.com/submit"),
-            ("LinkedIn", "https://www.linkedin.com/feed/"),
-            ("Facebook", "https://www.facebook.com/"),
-            ("TikTok", "https://www.tiktok.com/upload"),
-            ("Threads", "https://www.threads.com/"),
-            ("微博", "https://weibo.com/"),
-            ("哔哩哔哩", "https://member.bilibili.com/"),
-            ("抖音", "https://creator.douyin.com/"),
-            ("Medium", "https://medium.com/new-story"),
-            ("Telegram", "https://web.telegram.org/"),
-        ] {
-            tx.execute("INSERT OR IGNORE INTO social_platform_disabled(platform_id) SELECT id FROM social_platforms WHERE name=?1 AND url=?2", params![name, url]).map_err(|e| e.to_string())?;
-        }
-        tx.execute(
-            "INSERT INTO social_platform_metadata(key) VALUES('platform_selection_v1')",
-            [],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    let style_seeded = tx
-        .query_row(
-            "SELECT 1 FROM social_platform_metadata WHERE key='style_guides_v1'",
-            [],
-            |_| Ok(()),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .is_some();
-    if !style_seeded {
-        for (name, style) in [
-            (
-                "微信公众号",
-                "适合长文深度阅读，逻辑清楚、分段自然，小标题概括核心观点，少空话和套话。",
-            ),
-            (
-                "小红书",
-                "口语化、具体分享视角，开头直接给结论或真实场景，多用短段落和要点，结尾带 3-5 个相关话题标签，不要过度堆砌表情和感叹号。",
-            ),
-            (
-                "X",
-                "简洁直接，第一句亮出核心观点或结论，单条简短或分点串推，少铺垫、多具体事实。",
-            ),
-            (
-                "知乎",
-                "理性、有论据的回答或专栏风格，先给结论再展开推理、数据和具体案例。",
-            ),
-            (
-                "今日头条",
-                "通俗易懂、节奏紧凑，开头抓核心冲突或实用信息，段落短小方便手机阅读。",
+                false,
+                "",
             ),
         ] {
             tx.execute(
-                "UPDATE social_platforms SET style_guide=?1 WHERE name=?2 AND style_guide=''",
-                params![style, name],
+                "INSERT INTO social_platforms(name,image_url,url,types,style_guide) SELECT ?1,?2,?3,?4,?5 WHERE NOT EXISTS (SELECT 1 FROM social_platforms WHERE name=?1 OR url=?3)",
+                params![name, image, url, types, style_guide],
             )
             .map_err(|e| e.to_string())?;
+            if !enabled {
+                tx.execute(
+                    "INSERT OR IGNORE INTO social_platform_disabled(platform_id) SELECT id FROM social_platforms WHERE name=?1 AND url=?2",
+                    params![name, url],
+                )
+                .map_err(|e| e.to_string())?;
+            }
         }
         tx.execute(
-            "INSERT INTO social_platform_metadata(key) VALUES('style_guides_v1')",
+            "INSERT INTO social_platform_metadata(key) VALUES('defaults_v1')",
             [],
         )
         .map_err(|e| e.to_string())?;
@@ -1085,11 +909,6 @@ pub fn social_platform_save(
         id,
         backup_warning: crate::backup_database(&app, &conn, true, false).err(),
     })
-}
-
-fn set_platform_enabled(conn: &Connection, id: i64, enabled: bool) -> Result<(), String> {
-    init(conn)?;
-    change_platform_enabled(conn, id, enabled)
 }
 
 fn change_platform_enabled(conn: &Connection, id: i64, enabled: bool) -> Result<(), String> {
@@ -1124,17 +943,6 @@ fn change_platform_enabled(conn: &Connection, id: i64, enabled: bool) -> Result<
         }
     }
     Ok(())
-}
-
-#[tauri::command]
-pub fn social_platform_set_enabled(
-    app: tauri::AppHandle,
-    id: i64,
-    enabled: bool,
-) -> Result<Option<String>, String> {
-    let conn = crate::database(&app)?;
-    set_platform_enabled(&conn, id, enabled)?;
-    Ok(crate::backup_database(&app, &conn, true, false).err())
 }
 
 fn set_platforms_enabled(conn: &Connection, ids: &[i64], enabled: bool) -> Result<(), String> {
@@ -1959,8 +1767,7 @@ fn cli_content_at(
             save_material_checked(&mut conn, &root, &item, before.as_ref())?
         }
         "save-article" => {
-            let has_tags = value.get("tags").is_some();
-            let mut item: Article =
+            let item: Article =
                 serde_json::from_value(value).map_err(|e| format!("文章格式错误：{e}"))?;
             let before: Option<Article> = expected
                 .map(serde_json::from_value)
@@ -1968,11 +1775,6 @@ fn cli_content_at(
                 .map_err(|e| format!("原始文章格式错误：{e}"))?;
             if item.id != 0 && before.is_none() {
                 return Err("修改文章必须提供读取时的 expected 原始对象".into());
-            }
-            if !has_tags {
-                if let Some(before) = &before {
-                    item.tags.clone_from(&before.tags);
-                }
             }
             save_article_checked(&mut conn, &root, &item, before.as_ref())?
         }
@@ -2012,35 +1814,6 @@ mod tests {
     }
 
     #[test]
-    fn existing_platforms_receive_new_defaults_only_once() {
-        let conn = Connection::open_in_memory().unwrap();
-        init(&conn).unwrap();
-        conn.execute(
-            "INSERT INTO social_platform_metadata(key) VALUES ('defaults_v1')",
-            [],
-        )
-        .unwrap();
-        let custom = SocialPlatform {
-            id: 0,
-            name: "X".into(),
-            image_url: "https://example.com/logo.png".into(),
-            url: "https://example.com/".into(),
-            types: vec!["article".into()],
-            enabled: true,
-            style_guide: String::new(),
-        };
-        let id = save_platform(&conn, &custom).unwrap();
-        seed_social_platforms(&conn).unwrap();
-        let platforms = load_platforms(&conn).unwrap();
-        assert_eq!(platforms.len(), 13);
-        assert_eq!(platforms.iter().find(|p| p.name == "X").unwrap().id, id);
-        conn.execute("DELETE FROM social_platforms WHERE id=?1", [id])
-            .unwrap();
-        seed_social_platforms(&conn).unwrap();
-        assert!(!load_platforms(&conn).unwrap().iter().any(|p| p.name == "X"));
-    }
-
-    #[test]
     fn platform_selection_persists_and_is_removed_with_platform() {
         let conn = Connection::open_in_memory().unwrap();
         seed_social_platforms(&conn).unwrap();
@@ -2048,7 +1821,7 @@ mod tests {
         assert_eq!(platforms.iter().filter(|p| p.enabled).count(), 5);
         let item = platforms.iter().find(|p| p.name == "Instagram").unwrap();
         assert!(!item.enabled);
-        set_platform_enabled(&conn, item.id, true).unwrap();
+        set_platforms_enabled(&conn, &[item.id], true).unwrap();
         assert!(
             load_platforms(&conn)
                 .unwrap()
@@ -2057,7 +1830,7 @@ mod tests {
                 .unwrap()
                 .enabled
         );
-        set_platform_enabled(&conn, item.id, false).unwrap();
+        set_platforms_enabled(&conn, &[item.id], false).unwrap();
         conn.execute("DELETE FROM social_platforms WHERE id=?1", [item.id])
             .unwrap();
         assert_eq!(
@@ -2069,7 +1842,7 @@ mod tests {
             .unwrap(),
             0
         );
-        assert!(set_platform_enabled(&conn, item.id, true).is_err());
+        assert!(set_platforms_enabled(&conn, &[item.id], true).is_err());
     }
 
     #[test]
@@ -2279,9 +2052,39 @@ mod tests {
     }
 
     #[test]
-    fn typed_tag_counts_migrate_and_follow_content_transactions() {
+    fn typed_tag_counts_follow_content_transactions() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE content_materials (id INTEGER PRIMARY KEY, root TEXT NOT NULL, title TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE TABLE content_articles (id INTEGER PRIMARY KEY, root TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', versions TEXT NOT NULL DEFAULT '{}', tags TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); INSERT INTO content_materials(root,title,tags) VALUES('/one','素材一','AI, ai,写作'),('/one','素材二','AI'),('/two','其他','AI'); INSERT INTO content_articles(root,title,tags) VALUES('/one','文章','AI，研究');").unwrap();
+        let material = |title: &str, tags: &str| Material {
+            id: 0,
+            title: title.into(),
+            source: String::new(),
+            url: String::new(),
+            image_url: String::new(),
+            video_url: String::new(),
+            note: String::new(),
+            tags: tags.into(),
+            media: vec![],
+            updated_at: String::new(),
+        };
+        save_material(&mut db, "/one", &material("素材一", "AI, ai,写作")).unwrap();
+        save_material(&mut db, "/one", &material("素材二", "AI")).unwrap();
+        save_material(&mut db, "/two", &material("其他", "AI")).unwrap();
+        save_article(
+            &mut db,
+            "/one",
+            &Article {
+                id: 0,
+                title: "文章".into(),
+                body: String::new(),
+                tags: "AI，研究".into(),
+                versions: BTreeMap::new(),
+                material_ids: vec![],
+                cover: None,
+                style: String::new(),
+                updated_at: String::new(),
+            },
+        )
+        .unwrap();
         let summary = |db: &Connection, root: &str| {
             let mut tags: Vec<_> = load_tags(db, root)
                 .unwrap()
@@ -2341,9 +2144,32 @@ mod tests {
     }
 
     #[test]
-    fn article_tags_migrate_old_database_and_detect_concurrent_changes() {
+    fn article_tags_save_and_detect_concurrent_changes() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE content_articles (id INTEGER PRIMARY KEY, root TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', versions TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); INSERT INTO content_articles(root,title,body,versions) VALUES('/workspace','旧文章','保留的正文','{\"x\":{\"title\":\"标题\",\"body\":\"平台正文\"}}');").unwrap();
+        let mut versions = BTreeMap::new();
+        versions.insert(
+            "x".into(),
+            Version {
+                title: "标题".into(),
+                body: "平台正文".into(),
+            },
+        );
+        save_article(
+            &mut db,
+            "/workspace",
+            &Article {
+                id: 0,
+                title: "文章".into(),
+                body: "保留的正文".into(),
+                tags: String::new(),
+                versions,
+                material_ids: vec![],
+                cover: None,
+                style: String::new(),
+                updated_at: String::new(),
+            },
+        )
+        .unwrap();
         let original = load(&db, "/workspace").unwrap().articles.remove(0);
         assert_eq!(original.tags, "");
         assert_eq!(original.body, "保留的正文");
@@ -2536,9 +2362,25 @@ mod tests {
     }
 
     #[test]
-    fn material_media_links_migrate_save_and_detect_conflicts() {
+    fn material_media_links_save_and_detect_conflicts() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE content_materials (id INTEGER PRIMARY KEY, root TEXT NOT NULL, title TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); INSERT INTO content_materials(root,title,url,note) VALUES('/one','旧素材','https://example.com/original','保留的备注');").unwrap();
+        save_material(
+            &mut db,
+            "/one",
+            &Material {
+                id: 0,
+                title: "素材".into(),
+                source: String::new(),
+                url: "https://example.com/original".into(),
+                image_url: String::new(),
+                video_url: String::new(),
+                note: "保留的备注".into(),
+                tags: String::new(),
+                media: vec![],
+                updated_at: String::new(),
+            },
+        )
+        .unwrap();
         let original = load(&db, "/one").unwrap().materials.remove(0);
         assert_eq!(
             (original.image_url.as_str(), original.video_url.as_str()),
@@ -2558,9 +2400,24 @@ mod tests {
     }
 
     #[test]
-    fn article_cover_migrates_round_trips_and_guards_conflicts() {
+    fn article_cover_round_trips_and_guards_conflicts() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE content_articles (id INTEGER PRIMARY KEY, root TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', versions TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); INSERT INTO content_articles(root,title) VALUES('/workspace','旧文章');").unwrap();
+        save_article(
+            &mut db,
+            "/workspace",
+            &Article {
+                id: 0,
+                title: "文章".into(),
+                body: String::new(),
+                tags: String::new(),
+                versions: BTreeMap::new(),
+                material_ids: vec![],
+                cover: None,
+                style: String::new(),
+                updated_at: String::new(),
+            },
+        )
+        .unwrap();
         let original = load(&db, "/workspace").unwrap().articles.remove(0);
         assert_eq!(original.cover, None);
         let mut updated = original.clone();
@@ -2620,8 +2477,6 @@ mod tests {
         let original = data["articles"][0].clone();
         assert_eq!(original["material_ids"], serde_json::json!([mid]));
         let mut updated = original.clone();
-        // Older agents can omit this newly introduced field while modifying text.
-        updated.as_object_mut().unwrap().remove("tags");
         updated["body"] = serde_json::json!("修改后");
         assert!(cli_content_at(
             workspace,

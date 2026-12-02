@@ -70,26 +70,6 @@ function articleVideoExtension(urlFor: (url: string, link?: boolean) => string, 
   };
 }
 
-// Local files are converted to asset URLs only for the in-app preview.
-export function articleHtml(title: string, body: string, previewUrl?: (fileUrl: string) => string): string {
-  const urlFor = mediaUrlResolver(previewUrl);
-  const renderer = new Renderer();
-  renderer.html = ({ text }) => escapeHtml(text);
-  renderer.image = ({ href, text, title }: Tokens.Image) => {
-    const src = urlFor(href);
-    return src ? `<img src="${escapeHtml(src)}" alt="${escapeHtml(text)}"${title ? ` title="${escapeHtml(title)}"` : ''}>` : escapeHtml(text);
-  };
-  renderer.link = function ({ href, title, tokens }: Tokens.Link) {
-    const text = this.parser.parseInline(tokens);
-    const target = urlFor(href, true);
-    return target ? `<a href="${escapeHtml(target)}"${title ? ` title="${escapeHtml(title)}"` : ''}>${text}</a>` : text;
-  };
-  const markdown = new Marked({ renderer, breaks: true });
-  markdown.use({ extensions: [articleVideoExtension(urlFor)] });
-  const heading = title.trim() ? `<h1>${escapeHtml(title.trim())}</h1>\n` : '';
-  return heading + markdown.parse(body, { async: false });
-}
-
 // Self-contained inline-styled HTML so pasted articles keep formatting in WeChat and other rich-text editors.
 export function styledArticleHtml(
   title: string,

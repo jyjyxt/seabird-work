@@ -12,8 +12,8 @@ export function startArticleAutoSave(tick: () => void): () => void {
 const normalizedVersions = (article: Article) => Object.keys(article.versions).sort().map(key => [key, article.versions[key].title, article.versions[key].body]);
 
 // A later external write must not become the expected version for the next save.
-export function isSavedArticle(submitted: Article, saved: Article, desktop: boolean): boolean {
-  return saved.id === submitted.id && saved.title === (desktop ? submitted.title.trim() : submitted.title) && saved.body === submitted.body && saved.tags === submitted.tags
+export function isSavedArticle(submitted: Article, saved: Article): boolean {
+  return saved.id === submitted.id && saved.title === submitted.title.trim() && saved.body === submitted.body && saved.tags === submitted.tags
     && (saved.style || '') === (submitted.style || '')
     && JSON.stringify(saved.cover || null) === JSON.stringify(submitted.cover || null)
     && JSON.stringify(normalizedVersions(saved)) === JSON.stringify(normalizedVersions(submitted))

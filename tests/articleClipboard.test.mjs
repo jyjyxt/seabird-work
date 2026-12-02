@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { copyFormattedArticle } from '../src/articleClipboard.ts';
-import { articleHtml, styledArticleHtml } from '../src/articleFormat.ts';
+import { styledArticleHtml } from '../src/articleFormat.ts';
 
 test('copies rendered article HTML and plain text together', async t => {
   let removed = false;
@@ -17,12 +17,12 @@ test('copies rendered article HTML and plain text together', async t => {
     t.after(() => original ? Object.defineProperty(globalThis, key, original) : delete globalThis[key]);
   }
 
-  const html = articleHtml('标题', '正文 **加粗** [链接](https://example.com)');
+  const html = styledArticleHtml('标题', '正文 **加粗** [链接](https://example.com)');
   await copyFormattedArticle(html);
   assert.equal(element.innerHTML, html);
   assert.equal(await item.data['text/html'].text(), html);
-  assert.match(html, /<strong>加粗<\/strong>/);
-  assert.match(html, /<a href="https:\/\/example.com\/">链接<\/a>/);
+  assert.match(html, /<strong style="[^"]*">加粗<\/strong>/);
+  assert.match(html, /<a href="https:\/\/example\.com\/" style="[^"]*">链接<\/a>/);
   assert.equal(await item.data['text/plain'].text(), '标题\n\n正文');
   assert.equal(removed, true);
 });

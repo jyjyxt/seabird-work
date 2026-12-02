@@ -91,7 +91,6 @@ type DraftStyle = {
 };
 
 type Props = {
-  desktop: boolean;
   customStyles: CustomArticleStyleRecord[];
   articles: Article[];
   activeArticle?: { id: number; title: string; body: string; style?: string } | null;
@@ -147,7 +146,6 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
 }
 
 export default function ArticleStylesPage({
-  desktop,
   customStyles,
   articles,
   activeArticle,
@@ -183,10 +181,9 @@ export default function ArticleStylesPage({
   }, [draft, selectedPreset, t]);
 
   const previewFile = useCallback((url: string) => {
-    if (!desktop) return url;
     const path = decodeURIComponent(new URL(url).pathname).replace(/^\/(\w:)/, '$1');
     return convertFileSrc(path);
-  }, [desktop]);
+  }, []);
 
   const previewContent = useMemo(() => {
     if (previewSource === 'active' && activeArticle) {
@@ -257,7 +254,7 @@ export default function ArticleStylesPage({
     }
     setSaving(true);
     try {
-      const result = await saveCustomArticleStyle(desktop, draft);
+      const result = await saveCustomArticleStyle(draft);
       setSelectedId(result.style.id);
       setDraft(null);
       if (result.backup_warning) onError(t('风格已保存，但备份失败：{0}', tError(result.backup_warning)));
@@ -274,7 +271,7 @@ export default function ArticleStylesPage({
     if (!window.confirm(t('删除风格“{0}”？已使用此风格的文章会回退为默认风格。', preset.name))) return;
     setSaving(true);
     try {
-      const warning = await deleteCustomArticleStyle(desktop, preset.id);
+      const warning = await deleteCustomArticleStyle(preset.id);
       if (defaultStyleId === preset.id) {
         saveArticleStyle('default');
         setDefaultStyleId('default');

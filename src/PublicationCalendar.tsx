@@ -9,15 +9,10 @@ import { useTransientMessage } from './useTransientMessage';
 type Article = { id: number; title: string };
 type Publication = { id: number; article_id: number; article_title: string; published_at: number };
 type SaveResult = { id: number; backup_warning: string | null };
-type Props = { root: string; desktop: boolean; articles: Article[]; initialArticleId: number | null; onConsumed: () => void; onOpenArticle: (id: number) => void; onBusy: (busy: boolean) => void };
+type Props = { root: string; articles: Article[]; initialArticleId: number | null; onConsumed: () => void; onOpenArticle: (id: number) => void; onBusy: (busy: boolean) => void };
 type Form = { articleId: string; dateTime: string; original: Publication | null };
-const previewKey = (root: string) => `seabird-publications-preview:${root}`;
-function previewLoad(root: string, articles: Article[]): Publication[] {
-  const value = JSON.parse(localStorage.getItem(previewKey(root)) || '[]') as Publication[];
-  return value.filter(item => articles.some(article => article.id === item.article_id)).map(item => ({ ...item, article_title: articles.find(article => article.id === item.article_id)!.title }));
-}
 
-export default function PublicationCalendar({ root, desktop, articles, initialArticleId, onConsumed, onOpenArticle, onBusy }: Props) {
+export default function PublicationCalendar({ root, articles, initialArticleId, onConsumed, onOpenArticle, onBusy }: Props) {
   const { t, tError, language } = useI18n();
   const locale = language === 'zh' ? 'zh-CN' : 'en';
   const timeLabel = (timestamp: number) => new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(timestamp);
@@ -33,13 +28,13 @@ export default function PublicationCalendar({ root, desktop, articles, initialAr
   const [notice, setNotice] = useTransientMessage();
   const [form, setForm] = useState<Form | null>(() => initialArticleId ? { articleId: String(initialArticleId), dateTime: localInput(now), original: null } : null);
   useEffect(() => { if (initialArticleId) onConsumed(); }, []);
-  const load = async () => desktop ? await invoke<Publication[]>('publication_list', { root }) : previewLoad(root, articles);
+  const load = async () => invoke<Publication[]>('publication_list', { root });
   useEffect(() => {
     let cancelled = false;
     setLoading(true); setError('');
     load().then(items => { if (!cancelled) setRecords(items); }).catch(e => { if (!cancelled) setError(t("无法读取发布记录：{0}", tError(e))); }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [root, desktop, articles]);
+  }, [root, articles]);
   const days = useMemo(() => calendarMonthDays(month), [month]);
   const byDay = useMemo(() => {
     const map = new Map<string, Publication[]>();
@@ -66,9 +61,7 @@ export default function PublicationCalendar({ root, desktop, articles, initialAr
     const item: Publication = { id: form.original?.id || 0, article_id: articleId, article_title: article?.title || form.original?.article_title || '', published_at: date.getTime() };
     busyRef.current = true; setWorking(true); onBusy(true); setError(''); setNotice('');
     try {
-      let result: SaveResult;
-      if (desktop) result = await invoke<SaveResult>('publication_save', { root, item, expected: form.original });
-      else { const previous = previewLoad(root, articles); const id = item.id || Date.now(); localStorage.setItem(previewKey(root), JSON.stringify([...previous.filter(row => row.id !== id), { ...item, id }])); result = { id, backup_warning: null }; }
+      const result = await invoke<SaveResult>('publication_save', { root, item, expected: form.original });
       setForm(null); setSelected(dateKey(date)); setMonth(new Date(date.getFullYear(), date.getMonth(), 1));
       try { setRecords(await load()); } catch (e) { setError(t("记录已保存，但刷新失败：{0}", tError(e))); return; }
       if (result.backup_warning) setError(t("记录已保存，但备份失败：{0}", tError(result.backup_warning))); else setNotice(t("发布记录已保存"));
@@ -79,9 +72,7 @@ export default function PublicationCalendar({ root, desktop, articles, initialAr
     if (busyRef.current || !window.confirm(t("删除“{0}”的这条发布记录？", item.article_title))) return;
     busyRef.current = true; setWorking(true); onBusy(true); setError(''); setNotice('');
     try {
-      let warning: string | null;
-      if (desktop) warning = await invoke<string | null>('publication_delete', { root, id: item.id });
-      else { localStorage.setItem(previewKey(root), JSON.stringify(previewLoad(root, articles).filter(row => row.id !== item.id))); warning = null; }
+      const warning = await invoke<string | null>('publication_delete', { root, id: item.id });
       if (form?.original?.id === item.id) setForm(null);
       try { setRecords(await load()); } catch (e) { setError(t("记录已删除，但刷新失败：{0}", tError(e))); return; }
       if (warning) setError(t("记录已删除，但备份失败：{0}", tError(warning))); else setNotice(t("发布记录已删除"));

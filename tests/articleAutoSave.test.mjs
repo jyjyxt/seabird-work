@@ -7,10 +7,10 @@ const article = { id: 1, title: 'Title', body: 'Original', tags: 'tag', versions
 test('recognizes saved content despite database normalization and detects a later change', () => {
   const submitted = { ...article, title: ' Title ' };
   const saved = { ...article, versions: { a: article.versions.a, b: article.versions.b }, material_ids: [1, 2], updated_at: 'after' };
-  assert.equal(isSavedArticle(submitted, saved, true), true);
-  assert.equal(isSavedArticle(submitted, { ...saved, body: 'External edit' }, true), false);
-  assert.equal(isSavedArticle(submitted, { ...saved, style: 'claude-warm' }, true), false);
-  assert.equal(isSavedArticle(submitted, { ...saved, cover: { path: '/image.png', name: 'image.png', kind: 'image' } }, true), false);
+  assert.equal(isSavedArticle(submitted, saved), true);
+  assert.equal(isSavedArticle(submitted, { ...saved, body: 'External edit' }), false);
+  assert.equal(isSavedArticle(submitted, { ...saved, style: 'claude-warm' }), false);
+  assert.equal(isSavedArticle(submitted, { ...saved, cover: { path: '/image.png', name: 'image.png', kind: 'image' } }), false);
 });
 
 test('keeps edits made during saving while updating the saved timestamp', () => {
