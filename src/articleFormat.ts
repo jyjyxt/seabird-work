@@ -1,5 +1,5 @@
 import { Marked, Renderer, type Tokens } from 'marked';
-import { MONO_FONT, resolveArticleStyle } from './articleStyles.ts';
+import { MONO_FONT, resolveArticleStyle, type ArticleStylePreset, type CustomArticleStyleRecord } from './articleStyles.ts';
 
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const inlineStyle = (css: string) => css.replace(/"/g, "'").replace(/\s+/g, ' ').trim().replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
@@ -91,8 +91,14 @@ export function articleHtml(title: string, body: string, previewUrl?: (fileUrl: 
 }
 
 // Self-contained inline-styled HTML so pasted articles keep formatting in WeChat and other rich-text editors.
-export function styledArticleHtml(title: string, body: string, styleId?: string | null, previewUrl?: (fileUrl: string) => string): string {
-  const preset = resolveArticleStyle(styleId);
+export function styledArticleHtml(
+  title: string,
+  body: string,
+  styleOrId?: string | ArticleStylePreset | null,
+  previewUrl?: (fileUrl: string) => string,
+  customStyles: CustomArticleStyleRecord[] = [],
+): string {
+  const preset = styleOrId && typeof styleOrId === 'object' ? styleOrId : resolveArticleStyle(styleOrId, customStyles);
   const t = preset.tokens;
   const urlFor = mediaUrlResolver(previewUrl);
 
@@ -117,6 +123,7 @@ export function styledArticleHtml(title: string, body: string, styleId?: string 
     5: inlineStyle(`font-size: 15px; font-weight: 600; color: ${t.h3Color}; line-height: 1.45; margin: 16px 0 8px 0;`),
     6: inlineStyle(`font-size: 14px; font-weight: 600; color: ${t.emColor}; line-height: 1.45; margin: 16px 0 8px 0;`),
   };
+  const h2PillSpanStyle = inlineStyle(`display: inline-block; background-color: ${t.accentColor}; color: ${t.h2PillTextColor || '#ffffff'}; padding: 4px 12px; border-radius: 4px;`);
   const paragraphStyle = inlineStyle(`margin: 0 0 ${t.paragraphSpacing} 0; font-size: ${t.bodySize}; line-height: ${t.bodyLineHeight}; color: ${t.bodyColor}; letter-spacing: 0.02em;`);
   const blockquoteParagraphStyle = inlineStyle(`margin: 6px 0; font-size: 15px; line-height: 1.75; color: ${t.blockquoteColor};`);
   const listParagraphStyle = inlineStyle(`margin: 4px 0; font-size: ${t.bodySize}; line-height: ${t.bodyLineHeight}; color: ${t.bodyColor};`);
@@ -146,6 +153,9 @@ export function styledArticleHtml(title: string, body: string, styleId?: string 
   renderer.heading = function ({ tokens, depth }: Tokens.Heading) {
     const level = Math.min(6, Math.max(1, depth));
     const text = this.parser.parseInline(tokens);
+    if (level === 2 && t.h2Style === 'pill') {
+      return `<h2 style="${headingStyles[2]}"><span style="${h2PillSpanStyle}">${text}</span></h2>\n`;
+    }
     return `<h${level} style="${headingStyles[level]}">${text}</h${level}>\n`;
   };
   renderer.paragraph = function ({ tokens }: Tokens.Paragraph) {

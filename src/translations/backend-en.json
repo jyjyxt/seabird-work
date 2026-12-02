@@ -108,7 +108,13 @@
     "用户拒绝了请求": "The request was denied",
     "请求已结束或已处理": "The request has already ended or been handled",
     "无法停止任务": "Couldn't stop the task",
-    "未找到支持的终端程序": "No supported terminal application was found"
+    "未找到支持的终端程序": "No supported terminal application was found",
+    "请输入有效的风格名称": "Enter a valid style name",
+    "风格简介过长": "Style description is too long",
+    "风格配置格式无效": "Invalid style configuration",
+    "风格配置过长": "Style configuration is too long",
+    "风格标识无效": "Invalid style identifier",
+    "风格不存在": "Style not found"
   },
   "prefixes": {
     "无法读取文章配图：": "Could not read article image: ",
@@ -137,6 +143,7 @@
     "文章标签迁移失败：": "Article tag migration failed: ",
     "文章封面迁移失败：": "Article cover migration failed: ",
     "文章排版风格迁移失败：": "Article style migration failed: ",
+    "文章风格读取失败：": "Couldn't read article style: ",
     "文章封面读取失败：": "Could not read article cover: ",
     "平台类型读取失败：": "Couldn't read platform types: ",
     "无法停止任务：": "Couldn't stop task: ",

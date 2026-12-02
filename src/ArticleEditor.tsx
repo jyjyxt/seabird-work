@@ -4,7 +4,7 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Heading2, Heading3, ImagePlus, Sparkles, Video } from 'lucide-react';
 import { articleMarkdown, articleMediaLink, mediaFileUrl, styledArticleHtml } from './articleFormat';
-import { resolveArticleStyle, type ArticleStyleId } from './articleStyles';
+import { resolveArticleStyle, type ArticleStyleId, type CustomArticleStyleRecord } from './articleStyles';
 import { copyFormattedArticle } from './articleClipboard';
 import { useTransientMessage } from './useTransientMessage';
 import { clipboardImage, imageBase64 } from './pastedCover';
@@ -12,9 +12,9 @@ import FindReplace from './FindReplace';
 import ArticleStyleDialog from './ArticleStyleDialog';
 
 type MediaFile = { path: string; name: string; kind: 'image' | 'video' };
-type Props = { root: string; desktop: boolean; busy: boolean; articleId: number; title: string; body: string; styleId: ArticleStyleId; preview: boolean; onTitle: (value: string) => void; onBody: (value: string) => void; onStyle: (value: ArticleStyleId) => void; onBusy: (busy: boolean) => void; onMessage: (value: string) => void; onError: (value: string) => void; onOpenLink: (url: string) => void; isCurrent: () => boolean; onEditSelection: (selection: { start: number; end: number; text: string }, body: string) => void };
+type Props = { root: string; desktop: boolean; busy: boolean; articleId: number; title: string; body: string; styleId: ArticleStyleId; customStyles: CustomArticleStyleRecord[]; preview: boolean; onTitle: (value: string) => void; onBody: (value: string) => void; onStyle: (value: ArticleStyleId) => void; onManageStyles: () => void; onBusy: (busy: boolean) => void; onMessage: (value: string) => void; onError: (value: string) => void; onOpenLink: (url: string) => void; isCurrent: () => boolean; onEditSelection: (selection: { start: number; end: number; text: string }, body: string) => void };
 
-export default function ArticleEditor({ root, desktop, busy, articleId, title, body, styleId, preview, onTitle, onBody, onStyle, onBusy, onMessage, onError, onOpenLink, isCurrent, onEditSelection }: Props) {
+export default function ArticleEditor({ root, desktop, busy, articleId, title, body, styleId, customStyles, preview, onTitle, onBody, onStyle, onManageStyles, onBusy, onMessage, onError, onOpenLink, isCurrent, onEditSelection }: Props) {
   const { t, tError } = useI18n();
   const input = useRef<HTMLTextAreaElement>(null);
   const pastingImage = useRef(false);
@@ -25,7 +25,7 @@ export default function ArticleEditor({ root, desktop, busy, articleId, title, b
   const [mediaPicker, setMediaPicker] = useState<{ kind: 'image' | 'video'; range: { start: number; end: number }; body: string } | null>(null);
   const [mediaUrl, setMediaUrl] = useState('');
   const [mediaError, setMediaError] = useTransientMessage();
-  const activeStyle = resolveArticleStyle(styleId);
+  const activeStyle = resolveArticleStyle(styleId, customStyles);
   useEffect(() => { if (preview) { setHasSelection(false); setMediaPicker(null); setMediaError(''); } }, [preview]);
   const selection = () => ({ start: input.current?.selectionStart ?? currentBody.current.length, end: input.current?.selectionEnd ?? currentBody.current.length });
   const insert = (text: string, range = selection(), block = false) => {
@@ -101,7 +101,7 @@ export default function ArticleEditor({ root, desktop, busy, articleId, title, b
   };
   const copy = async (format: 'formatted' | 'markdown' | 'html') => {
     try {
-      const styled = format === 'markdown' ? '' : styledArticleHtml(title, body, styleId);
+      const styled = format === 'markdown' ? '' : styledArticleHtml(title, body, styleId, undefined, customStyles);
       if (format === 'formatted') await copyFormattedArticle(styled);
       else await navigator.clipboard.writeText(format === 'markdown' ? articleMarkdown(title, body) : styled);
       const label = format === 'formatted' ? t('文章') : format === 'markdown' ? 'Markdown' : 'HTML';
@@ -115,14 +115,14 @@ export default function ArticleEditor({ root, desktop, busy, articleId, title, b
   }, [desktop]);
   const previewHtml = useMemo(() => {
     if (!preview) return '';
-    return styledArticleHtml(title || t('未命名文章'), body, styleId, previewFile);
-  }, [preview, title, body, styleId, previewFile, t]);
+    return styledArticleHtml(title || t('未命名文章'), body, styleId, previewFile, customStyles);
+  }, [preview, title, body, styleId, previewFile, customStyles, t]);
   const styleTrigger = (
     <button type="button" className="article-style-trigger" onClick={() => setStyleDialogOpen(true)} title={t("查看全部排版风格")}>
       <span className="article-style-swatch" style={{ backgroundColor: activeStyle.swatch.background, borderColor: activeStyle.swatch.accent }} aria-hidden="true">
         <span style={{ backgroundColor: activeStyle.swatch.accent }}/>
       </span>
-      <span>{t("排版风格")}：{t(activeStyle.name)}</span>
+      <span>{t("排版风格")}：{activeStyle.custom ? activeStyle.name : t(activeStyle.name)}</span>
     </button>
   );
   return <>
@@ -146,6 +146,6 @@ export default function ArticleEditor({ root, desktop, busy, articleId, title, b
       {mediaPicker.kind === 'video' && <p>{t("请输入视频文件直链，例如 MP4 链接。")}</p>}{mediaError && <p className="article-media-picker-error" role="alert">{mediaError}</p>}
     </form>}
     {preview ? <div className="article-preview article-preview-styled" onClick={e => { const link = (e.target as HTMLElement).closest('a'); if (!link) return; e.preventDefault(); const href = link.getAttribute('href') || ''; if (/^https?:\/\//i.test(href)) onOpenLink(href); }} dangerouslySetInnerHTML={{ __html: previewHtml }}/> : <textarea ref={input} className="content-body-input" aria-label={t("文章正文")} placeholder={t("写下你的想法……")} value={body} onPaste={event => void pasteImage(event)} onSelect={e => setHasSelection(e.currentTarget.selectionStart !== e.currentTarget.selectionEnd)} onChange={e => onBody(e.target.value)}/>}
-    {styleDialogOpen && <ArticleStyleDialog currentStyle={styleId} title={title} body={body} previewFile={previewFile} onApply={next => { onStyle(next); setStyleDialogOpen(false); }} onClose={() => setStyleDialogOpen(false)}/>}
+    {styleDialogOpen && <ArticleStyleDialog currentStyle={styleId} customStyles={customStyles} title={title} body={body} previewFile={previewFile} onApply={next => { onStyle(next); setStyleDialogOpen(false); }} onManage={() => { setStyleDialogOpen(false); onManageStyles(); }} onClose={() => setStyleDialogOpen(false)}/>}
   </>;
 }

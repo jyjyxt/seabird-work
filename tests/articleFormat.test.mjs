@@ -1,7 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { articleHtml, articleMediaLink, articleImages, styledArticleHtml } from '../src/articleFormat.ts';
-import { ARTICLE_STYLES, ARTICLE_STYLE_STORAGE_KEY, loadSavedArticleStyle, resolveArticleStyle, saveArticleStyle } from '../src/articleStyles.ts';
+import {
+  allArticleStyles,
+  ARTICLE_STYLES,
+  ARTICLE_STYLE_STORAGE_KEY,
+  buildCustomStylePreset,
+  DEFAULT_CUSTOM_STYLE_CONFIG,
+  extractStyleConfig,
+  loadSavedArticleStyle,
+  parseImportedStyleJson,
+  resolveArticleStyle,
+  saveArticleStyle,
+  serializeStyleForExport,
+} from '../src/articleStyles.ts';
 
 test('finds article images in markdown while ignoring code and repeated sources', () => {
   const body = '![local](<file:///tmp/one%20image.png>)\n\n![remote][photo]\n\n![again][photo]\n\n`![code](ignored.png)`\n\n[photo]: https://example.com/photo.jpg';
@@ -97,4 +109,43 @@ test('resolves and persists article style preferences safely', t => {
   saveArticleStyle('wechat-elegant');
   assert.equal(store.get(ARTICLE_STYLE_STORAGE_KEY), 'wechat-elegant');
   assert.equal(loadSavedArticleStyle(), 'wechat-elegant');
+});
+
+test('builds, resolves, renders, and exports/imports custom styles safely', () => {
+  const customRecord = {
+    id: 'custom-brand',
+    name: '品牌定制',
+    description: '自定义红白底纹',
+    config: {
+      ...DEFAULT_CUSTOM_STYLE_CONFIG,
+      backgroundColor: '#fcfaf7',
+      accentColor: '#c41e3a',
+      titleColor: '#1a1a1a',
+      bodyColor: '#2d2d2d',
+      h2Style: 'pill',
+      codeTheme: 'dark',
+    },
+    updated_at: 100,
+  };
+  const customList = [customRecord];
+  assert.equal(allArticleStyles(customList)[0].id, 'custom-brand');
+  const resolved = resolveArticleStyle('custom-brand', customList);
+  assert.equal(resolved.custom, true);
+
+  const html = styledArticleHtml('标题', '## 章节\n\n正文', 'custom-brand', undefined, customList);
+  assert.match(html, /^<section style="background-color: #fcfaf7;/);
+  assert.match(html, /<h2 style="[^"]*"><span style="[^"]*background-color: #c41e3a; color: #ffffff;[^"]*">章节<\/span><\/h2>/);
+
+  const preset = buildCustomStylePreset(customRecord);
+  const extracted = extractStyleConfig(preset);
+  assert.equal(extracted.h2Style, 'pill');
+  assert.equal(extracted.codeTheme, 'dark');
+
+  const exported = serializeStyleForExport(preset);
+  const imported = parseImportedStyleJson(exported);
+  assert.ok(imported);
+  assert.equal(imported.name, '品牌定制');
+  assert.equal(imported.config.accentColor, '#c41e3a');
+  assert.equal(parseImportedStyleJson('not json'), null);
+  assert.equal(parseImportedStyleJson('{"name":"","config":{}}'), null);
 });

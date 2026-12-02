@@ -1,5 +1,5 @@
 import { styledArticleHtml } from './articleFormat';
-import { loadSavedArticleStyle } from './articleStyles';
+import { loadSavedArticleStyle, type CustomArticleStyleRecord } from './articleStyles';
 
 type DraftBlock = { type: 'html' | 'image'; value: string };
 export type WechatDraftInput = { blocks: DraftBlock[]; cover: string };
@@ -31,8 +31,8 @@ function splitNode(node: Node): NodePart[] {
   return parts;
 }
 
-export function wechatDraftInput(body: string, cover: string, styleId = loadSavedArticleStyle()): WechatDraftInput {
-  const document = new DOMParser().parseFromString(styledArticleHtml('', body, styleId), 'text/html');
+export function wechatDraftInput(body: string, cover: string, styleId = loadSavedArticleStyle(), customStyles: CustomArticleStyleRecord[] = []): WechatDraftInput {
+  const document = new DOMParser().parseFromString(styledArticleHtml('', body, styleId, undefined, customStyles), 'text/html');
   if (document.querySelector('video')) throw new Error('公众号草稿暂不支持视频，请先移除视频后重试');
   const blocks: DraftBlock[] = [];
   for (const child of Array.from(document.body.childNodes)) {

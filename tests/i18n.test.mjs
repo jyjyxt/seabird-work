@@ -31,7 +31,7 @@ test('translates known backend messages but preserves unknown details', () => {
 });
 
 test('all static UI translation keys exist and retain their placeholders', () => {
-  const files = ['AgentPicker.tsx', 'ArticleEditor.tsx', 'ArticleStyleDialog.tsx', 'ContentWorkspace.tsx', 'PublicationCalendar.tsx', 'SocialPlatforms.tsx', 'main.tsx'];
+  const files = ['AgentPicker.tsx', 'ArticleEditor.tsx', 'ArticleStyleDialog.tsx', 'ArticleStylesPage.tsx', 'ContentWorkspace.tsx', 'PublicationCalendar.tsx', 'SocialPlatforms.tsx', 'main.tsx'];
   const keys = new Set();
   for (const file of files) {
     const source = ts.createSourceFile(file, readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

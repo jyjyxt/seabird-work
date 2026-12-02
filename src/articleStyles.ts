@@ -1,4 +1,4 @@
-export type ArticleStyleId =
+export type BuiltInArticleStyleId =
   | 'default'
   | 'apple-light'
   | 'apple-gray'
@@ -11,6 +11,36 @@ export type ArticleStyleId =
   | 'guardian'
   | 'tech'
   | 'apple-dark';
+
+export type ArticleStyleId = string;
+export type ArticleH2Style = 'left-bar' | 'bottom-line' | 'pill' | 'plain';
+export type ArticleFontKind = 'sans' | 'serif';
+export type ArticleCodeTheme = 'light' | 'dark';
+
+export interface CustomStyleConfig {
+  backgroundColor: string;
+  accentColor: string;
+  titleColor: string;
+  bodyColor: string;
+  blockquoteBg: string;
+  blockquoteBorderColor: string;
+  titleFont: ArticleFontKind;
+  bodyFont: ArticleFontKind;
+  bodySize: number;
+  bodyLineHeight: number;
+  paragraphSpacing: number;
+  h2Style: ArticleH2Style;
+  codeTheme: ArticleCodeTheme;
+  imageRadius: number;
+}
+
+export interface CustomArticleStyleRecord {
+  id: string;
+  name: string;
+  description: string;
+  config: CustomStyleConfig;
+  updated_at: number;
+}
 
 export interface ArticleStyleTokens {
   backgroundColor: string;
@@ -26,6 +56,8 @@ export interface ArticleStyleTokens {
   h2Weight: string;
   h2Color: string;
   h2Extra: string;
+  h2Style?: ArticleH2Style;
+  h2PillTextColor?: string;
   h3Size: string;
   h3Weight: string;
   h3Color: string;
@@ -58,6 +90,8 @@ export interface ArticleStylePreset {
   id: ArticleStyleId;
   name: string;
   description: string;
+  custom?: boolean;
+  config?: CustomStyleConfig;
   swatch: {
     background: string;
     accent: string;
@@ -70,8 +104,9 @@ const SANS_FONT = "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino S
 const SERIF_FONT = "Georgia, 'Songti SC', 'Noto Serif SC', 'STSong', serif";
 export const MONO_FONT = "Menlo, Monaco, Consolas, 'Courier New', monospace";
 
-export const DEFAULT_ARTICLE_STYLE_ID: ArticleStyleId = 'default';
+export const DEFAULT_ARTICLE_STYLE_ID: BuiltInArticleStyleId = 'default';
 export const ARTICLE_STYLE_STORAGE_KEY = 'seabird-article-style';
+export const CUSTOM_STYLES_STORAGE_KEY = 'seabird-custom-article-styles';
 
 export const ARTICLE_STYLES: ArticleStylePreset[] = [
   {
@@ -93,6 +128,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '700',
       h2Color: '#394a61',
       h2Extra: 'border-left: 4px solid #7086c1; padding-left: 10px;',
+      h2Style: 'left-bar',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#394a61',
@@ -140,6 +176,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '600',
       h2Color: '#1d1d1f',
       h2Extra: 'padding-bottom: 8px; border-bottom: 1px solid #e5e5ea;',
+      h2Style: 'bottom-line',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#2c2c2e',
@@ -187,6 +224,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '600',
       h2Color: '#2c2c2e',
       h2Extra: 'padding-bottom: 8px; border-bottom: 1px solid #d5d5d7;',
+      h2Style: 'bottom-line',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#3a3a3c',
@@ -234,6 +272,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '600',
       h2Color: '#3a3a3a',
       h2Extra: 'padding-bottom: 6px; border-bottom: 1px solid #ececec;',
+      h2Style: 'bottom-line',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#4a4a4a',
@@ -281,6 +320,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '600',
       h2Color: '#c15f3c',
       h2Extra: 'padding-bottom: 8px; border-bottom: 1px solid #ead8cf;',
+      h2Style: 'bottom-line',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#a84f2f',
@@ -328,6 +368,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '600',
       h2Color: '#9b6b47',
       h2Extra: 'padding-bottom: 8px; border-bottom: 2px solid #e8d5c4;',
+      h2Style: 'bottom-line',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#a87555',
@@ -375,6 +416,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '600',
       h2Color: '#3d3426',
       h2Extra: 'padding-bottom: 6px; border-bottom: 1px solid #d4cdb8;',
+      h2Style: 'bottom-line',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#4e4436',
@@ -422,6 +464,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '700',
       h2Color: '#121212',
       h2Extra: 'padding-bottom: 6px; border-bottom: 1px solid #121212;',
+      h2Style: 'bottom-line',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#222222',
@@ -469,6 +512,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '700',
       h2Color: '#1a1a1a',
       h2Extra: 'border-left: 4px solid #c41e3a; padding-left: 12px;',
+      h2Style: 'left-bar',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#333333',
@@ -516,6 +560,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '700',
       h2Color: '#052962',
       h2Extra: 'padding-bottom: 6px; border-bottom: 2px solid #c70000;',
+      h2Style: 'bottom-line',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#052962',
@@ -563,6 +608,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '700',
       h2Color: '#1a1a1a',
       h2Extra: 'border-left: 4px solid #00a67d; padding-left: 10px;',
+      h2Style: 'left-bar',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#262626',
@@ -610,6 +656,7 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
       h2Weight: '600',
       h2Color: '#f5f5f7',
       h2Extra: 'padding-bottom: 8px; border-bottom: 1px solid #3a3a3c;',
+      h2Style: 'bottom-line',
       h3Size: '17px',
       h3Weight: '600',
       h3Color: '#e5e5e7',
@@ -640,14 +687,207 @@ export const ARTICLE_STYLES: ArticleStylePreset[] = [
   },
 ];
 
-export function resolveArticleStyle(styleId?: string | null): ArticleStylePreset {
-  return ARTICLE_STYLES.find(style => style.id === styleId) || ARTICLE_STYLES[0];
+export const DEFAULT_CUSTOM_STYLE_CONFIG: CustomStyleConfig = {
+  backgroundColor: '#ffffff',
+  accentColor: '#7086c1',
+  titleColor: '#2c3a4f',
+  bodyColor: '#3d4a5c',
+  blockquoteBg: '#f6f8fc',
+  blockquoteBorderColor: '#7086c1',
+  titleFont: 'sans',
+  bodyFont: 'sans',
+  bodySize: 16,
+  bodyLineHeight: 1.85,
+  paragraphSpacing: 16,
+  h2Style: 'left-bar',
+  codeTheme: 'light',
+  imageRadius: 8,
+};
+
+function sanitizeHex(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const [, r, g, b] = trimmed.toLowerCase();
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
+  return fallback;
 }
 
-export function loadSavedArticleStyle(): ArticleStyleId {
+function hexLuminance(hex: string): number {
+  const normalized = sanitizeHex(hex, '#ffffff');
+  const r = parseInt(normalized.slice(1, 3), 16) / 255;
+  const g = parseInt(normalized.slice(3, 5), 16) / 255;
+  const b = parseInt(normalized.slice(5, 7), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(num) ? Math.min(max, Math.max(min, num)) : fallback;
+}
+
+export function normalizeCustomStyleConfig(raw: unknown): CustomStyleConfig {
+  const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const d = DEFAULT_CUSTOM_STYLE_CONFIG;
+  return {
+    backgroundColor: sanitizeHex(input.backgroundColor, d.backgroundColor),
+    accentColor: sanitizeHex(input.accentColor, d.accentColor),
+    titleColor: sanitizeHex(input.titleColor, d.titleColor),
+    bodyColor: sanitizeHex(input.bodyColor, d.bodyColor),
+    blockquoteBg: sanitizeHex(input.blockquoteBg, d.blockquoteBg),
+    blockquoteBorderColor: sanitizeHex(input.blockquoteBorderColor, d.blockquoteBorderColor),
+    titleFont: input.titleFont === 'serif' ? 'serif' : 'sans',
+    bodyFont: input.bodyFont === 'serif' ? 'serif' : 'sans',
+    bodySize: Math.round(clampNumber(input.bodySize, 14, 18, d.bodySize)),
+    bodyLineHeight: Number(clampNumber(input.bodyLineHeight, 1.5, 2.2, d.bodyLineHeight).toFixed(2)),
+    paragraphSpacing: Math.round(clampNumber(input.paragraphSpacing, 10, 28, d.paragraphSpacing)),
+    h2Style: input.h2Style === 'bottom-line' || input.h2Style === 'pill' || input.h2Style === 'plain' ? input.h2Style : 'left-bar',
+    codeTheme: input.codeTheme === 'dark' ? 'dark' : 'light',
+    imageRadius: Math.round(clampNumber(input.imageRadius, 0, 16, d.imageRadius)),
+  };
+}
+
+export function buildCustomStylePreset(record: CustomArticleStyleRecord): ArticleStylePreset {
+  const config = normalizeCustomStyleConfig(record.config);
+  const darkSurface = hexLuminance(config.backgroundColor) < 0.35;
+  const tintedSurface = config.backgroundColor !== '#ffffff';
+  const titleFont = config.titleFont === 'serif' ? SERIF_FONT : SANS_FONT;
+  const bodyFont = config.bodyFont === 'serif' ? SERIF_FONT : SANS_FONT;
+  const dividerColor = darkSurface ? '#3a3a3c' : '#e4e8ef';
+  const tableBorderColor = darkSurface ? '#3a3a3c' : '#e2e8f0';
+  const tableHeaderBg = darkSurface ? '#2a2a2d' : '#f5f7fb';
+  const tableStripeBg = darkSurface ? '#242427' : '#fafbfd';
+  const h2Extra = config.h2Style === 'left-bar'
+    ? `border-left: 4px solid ${config.accentColor}; padding-left: 10px;`
+    : config.h2Style === 'bottom-line'
+      ? `padding-bottom: 8px; border-bottom: 1px solid ${config.accentColor};`
+      : '';
+  const h2PillTextColor = hexLuminance(config.accentColor) > 0.62 ? '#1a1a1a' : '#ffffff';
+
+  return {
+    id: record.id,
+    name: record.name,
+    description: record.description,
+    custom: true,
+    config,
+    swatch: {
+      background: config.backgroundColor,
+      accent: config.accentColor,
+      text: config.titleColor,
+    },
+    tokens: {
+      backgroundColor: config.backgroundColor,
+      surfacePadding: tintedSurface ? '24px 18px' : '12px 6px',
+      surfaceRadius: tintedSurface ? '8px' : '0',
+      titleFont,
+      titleSize: `${Math.min(28, config.bodySize + 9)}px`,
+      titleWeight: '700',
+      titleColor: config.titleColor,
+      titleMarginBottom: '22px',
+      h2Font: titleFont,
+      h2Size: `${Math.min(22, config.bodySize + 4)}px`,
+      h2Weight: '700',
+      h2Color: config.h2Style === 'plain' ? config.accentColor : config.titleColor,
+      h2Extra,
+      h2Style: config.h2Style,
+      h2PillTextColor,
+      h3Size: `${Math.min(19, config.bodySize + 2)}px`,
+      h3Weight: '600',
+      h3Color: config.titleColor,
+      bodyFont,
+      bodySize: `${config.bodySize}px`,
+      bodyColor: config.bodyColor,
+      bodyLineHeight: String(config.bodyLineHeight),
+      paragraphSpacing: `${config.paragraphSpacing}px`,
+      linkColor: config.accentColor,
+      strongColor: config.titleColor,
+      emColor: darkSurface ? '#a8a8ae' : '#64748b',
+      blockquoteBorderColor: config.blockquoteBorderColor,
+      blockquoteBg: config.blockquoteBg,
+      blockquoteColor: darkSurface ? '#c7c7cc' : '#556272',
+      codeBg: config.codeTheme === 'dark' ? '#2c2c2e' : (darkSurface ? '#2c2c2e' : '#f3f5f8'),
+      codeColor: config.codeTheme === 'dark' ? '#ff9f0a' : config.accentColor,
+      codeBlockBg: config.codeTheme === 'dark' ? '#1e1e1e' : (darkSurface ? '#161618' : '#f6f8fa'),
+      codeBlockColor: config.codeTheme === 'dark' ? '#f8fafc' : (darkSurface ? '#e5e5e7' : '#2d3748'),
+      codeBlockBorder: config.codeTheme === 'dark' ? '#333333' : dividerColor,
+      tableBorderColor,
+      tableHeaderBg,
+      tableHeaderColor: config.titleColor,
+      tableStripeBg,
+      dividerColor,
+      imageRadius: `${config.imageRadius}px`,
+      accentColor: config.accentColor,
+    },
+  };
+}
+
+export function extractStyleConfig(preset: ArticleStylePreset): CustomStyleConfig {
+  if (preset.config) return normalizeCustomStyleConfig(preset.config);
+  const t = preset.tokens;
+  const h2Style: ArticleH2Style = t.h2Style
+    || (t.h2Extra.includes('border-left') ? 'left-bar' : t.h2Extra.includes('border-bottom') ? 'bottom-line' : 'plain');
+  return normalizeCustomStyleConfig({
+    backgroundColor: t.backgroundColor,
+    accentColor: t.accentColor,
+    titleColor: t.titleColor,
+    bodyColor: t.bodyColor,
+    blockquoteBg: t.blockquoteBg,
+    blockquoteBorderColor: t.blockquoteBorderColor,
+    titleFont: t.titleFont.includes('serif') && !t.titleFont.includes('sans-serif') ? 'serif' : 'sans',
+    bodyFont: t.bodyFont.includes('serif') && !t.bodyFont.includes('sans-serif') ? 'serif' : 'sans',
+    bodySize: parseInt(t.bodySize, 10),
+    bodyLineHeight: parseFloat(t.bodyLineHeight),
+    paragraphSpacing: parseInt(t.paragraphSpacing, 10),
+    h2Style,
+    codeTheme: hexLuminance(t.codeBlockBg) < 0.35 ? 'dark' : 'light',
+    imageRadius: parseInt(t.imageRadius, 10),
+  });
+}
+
+export function allArticleStyles(customStyles: CustomArticleStyleRecord[] = []): ArticleStylePreset[] {
+  return [...customStyles.map(buildCustomStylePreset), ...ARTICLE_STYLES];
+}
+
+export function resolveArticleStyle(
+  styleId?: string | null,
+  customStyles: CustomArticleStyleRecord[] = [],
+): ArticleStylePreset {
+  const all = allArticleStyles(customStyles);
+  return all.find(style => style.id === styleId) || ARTICLE_STYLES[0];
+}
+
+export function serializeStyleForExport(preset: ArticleStylePreset): string {
+  return JSON.stringify(
+    {
+      format: 'seabird-article-style-v1',
+      name: preset.name,
+      description: preset.description,
+      config: extractStyleConfig(preset),
+    },
+    null,
+    2,
+  );
+}
+
+export function parseImportedStyleJson(raw: string): { name: string; description: string; config: CustomStyleConfig } | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const name = typeof parsed.name === 'string' ? parsed.name.trim().slice(0, 40) : '';
+    if (!name || !parsed.config || typeof parsed.config !== 'object') return null;
+    const description = typeof parsed.description === 'string' ? parsed.description.trim().slice(0, 160) : '';
+    return { name, description, config: normalizeCustomStyleConfig(parsed.config) };
+  } catch {
+    return null;
+  }
+}
+
+export function loadSavedArticleStyle(customStyles: CustomArticleStyleRecord[] = []): ArticleStyleId {
   try {
     const saved = globalThis.localStorage?.getItem(ARTICLE_STYLE_STORAGE_KEY);
-    return resolveArticleStyle(saved).id;
+    return resolveArticleStyle(saved, customStyles).id;
   } catch {
     return DEFAULT_ARTICLE_STYLE_ID;
   }

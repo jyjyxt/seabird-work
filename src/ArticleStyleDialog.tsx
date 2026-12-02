@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { styledArticleHtml } from './articleFormat';
-import { ARTICLE_STYLES, resolveArticleStyle, type ArticleStyleId, type ArticleStylePreset } from './articleStyles';
+import { allArticleStyles, resolveArticleStyle, type ArticleStyleId, type ArticleStylePreset, type CustomArticleStyleRecord } from './articleStyles';
 import { useI18n } from './i18n';
 
 const SAMPLE_TITLE = '好内容，值得清晰耐看的排版';
@@ -34,19 +34,28 @@ const SAMPLE_BODY_EN = [
 
 type Props = {
   currentStyle: ArticleStyleId;
+  customStyles: CustomArticleStyleRecord[];
   title: string;
   body: string;
   previewFile?: (url: string) => string;
   onApply: (styleId: ArticleStyleId) => void;
+  onManage?: () => void;
   onClose: () => void;
 };
 
 function StyleSpecimen({ style }: { style: ArticleStylePreset }) {
   const { tokens: s } = style;
+  const h2Style = s.h2Style === 'pill'
+    ? { backgroundColor: s.accentColor, color: s.h2PillTextColor || '#ffffff', borderLeft: 'none', padding: '1px 5px', borderRadius: '3px', width: 'fit-content' as const }
+    : s.h2Style === 'bottom-line'
+      ? { color: s.h2Color, borderLeft: 'none', paddingLeft: 0, borderBottom: `1px solid ${s.accentColor}`, paddingBottom: '2px' }
+      : s.h2Style === 'plain'
+        ? { color: s.h2Color, borderLeft: 'none', paddingLeft: 0 }
+        : { color: s.h2Color, borderColor: s.accentColor };
   return (
     <div className="style-card-specimen" style={{ backgroundColor: s.backgroundColor, borderColor: s.dividerColor }} aria-hidden="true">
       <div className="style-specimen-title" style={{ color: s.titleColor, fontFamily: s.titleFont }}>Aa 标题</div>
-      <div className="style-specimen-h2" style={{ color: s.h2Color, borderColor: s.accentColor }}>小节标题</div>
+      <div className="style-specimen-h2" style={h2Style}>小节标题</div>
       <div className="style-specimen-lines">
         <span style={{ backgroundColor: s.bodyColor }}/>
         <span style={{ backgroundColor: s.bodyColor, width: '78%' }}/>
@@ -58,11 +67,12 @@ function StyleSpecimen({ style }: { style: ArticleStylePreset }) {
   );
 }
 
-export default function ArticleStyleDialog({ currentStyle, title, body, previewFile, onApply, onClose }: Props) {
+export default function ArticleStyleDialog({ currentStyle, customStyles, title, body, previewFile, onApply, onManage, onClose }: Props) {
   const { t, language } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
+  const styles = useMemo(() => allArticleStyles(customStyles), [customStyles]);
   const [selected, setSelected] = useState<ArticleStyleId>(currentStyle);
-  const activeStyle = resolveArticleStyle(selected);
+  const activeStyle = resolveArticleStyle(selected, customStyles);
 
   useEffect(() => {
     const element = dialog.current;
@@ -74,8 +84,8 @@ export default function ArticleStyleDialog({ currentStyle, title, body, previewF
     const hasContent = !!(title.trim() || body.trim());
     const previewTitle = hasContent ? (title.trim() || t('未命名文章')) : (language === 'en' ? SAMPLE_TITLE_EN : SAMPLE_TITLE);
     const previewBody = body.trim() ? body : (language === 'en' ? SAMPLE_BODY_EN : SAMPLE_BODY);
-    return styledArticleHtml(previewTitle, previewBody, selected, previewFile);
-  }, [title, body, selected, previewFile, language, t]);
+    return styledArticleHtml(previewTitle, previewBody, selected, previewFile, customStyles);
+  }, [title, body, selected, previewFile, customStyles, language, t]);
 
   return (
     <dialog
@@ -88,13 +98,13 @@ export default function ArticleStyleDialog({ currentStyle, title, body, previewF
       <div className="media-dialog-header">
         <div className="style-dialog-title">
           <strong>{t('排版风格')}</strong>
-          <span>{t('共 {0} 种风格', ARTICLE_STYLES.length)}</span>
+          <span>{t('共 {0} 种风格', styles.length)}</span>
         </div>
         <button type="button" aria-label={t('关闭')} onClick={onClose}><X size={18}/></button>
       </div>
       <div className="style-dialog-body">
         <div className="style-dialog-grid" role="radiogroup" aria-label={t('选择排版风格')}>
-          {ARTICLE_STYLES.map(style => {
+          {styles.map(style => {
             const isSelected = selected === style.id;
             const isCurrent = currentStyle === style.id;
             return (
@@ -110,11 +120,12 @@ export default function ArticleStyleDialog({ currentStyle, title, body, previewF
                 <StyleSpecimen style={style}/>
                 <div className="style-card-meta">
                   <div className="style-card-name">
-                    <b>{t(style.name)}</b>
+                    <b>{style.custom ? style.name : t(style.name)}</b>
+                    {style.custom && <span className="style-card-badge">{t('自定义')}</span>}
                     {isCurrent && <span className="style-card-current">{t('当前')}</span>}
                     {isSelected && <Check size={14} className="style-card-check"/>}
                   </div>
-                  <small>{t(style.description)}</small>
+                  <small>{style.custom ? (style.description || t('自定义文章排版风格')) : t(style.description)}</small>
                 </div>
               </button>
             );
@@ -122,8 +133,8 @@ export default function ArticleStyleDialog({ currentStyle, title, body, previewF
         </div>
         <div className="style-dialog-preview">
           <div className="style-dialog-preview-head">
-            <b>{t(activeStyle.name)}</b>
-            <span>{t(activeStyle.description)}</span>
+            <b>{activeStyle.custom ? activeStyle.name : t(activeStyle.name)}</b>
+            <span>{activeStyle.custom ? (activeStyle.description || t('自定义文章排版风格')) : t(activeStyle.description)}</span>
           </div>
           <div
             className="style-dialog-preview-canvas article-preview-styled"
@@ -133,7 +144,10 @@ export default function ArticleStyleDialog({ currentStyle, title, body, previewF
         </div>
       </div>
       <div className="style-dialog-footer">
-        <span>{t('复制文章到公众号时会保留此风格')}</span>
+        <div className="style-dialog-footer-left">
+          <span>{t('复制文章到公众号时会保留此风格')}</span>
+          {onManage && <button type="button" className="content-link" onClick={onManage}>{t('管理或新建风格')}</button>}
+        </div>
         <div className="style-dialog-actions">
           <button type="button" className="content-soft" onClick={onClose}>{t('取消')}</button>
           <button type="button" className="content-primary" onClick={() => onApply(selected)}>{t('使用这个风格')}</button>

@@ -124,6 +124,7 @@ fn init(conn: &Connection) -> Result<(), String> {
         CREATE TABLE IF NOT EXISTS social_platform_metadata (key TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS social_platforms (id INTEGER PRIMARY KEY, name TEXT NOT NULL, image_url TEXT NOT NULL, url TEXT NOT NULL, types TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS social_platform_disabled (platform_id INTEGER PRIMARY KEY REFERENCES social_platforms(id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS article_styles (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', config TEXT NOT NULL, updated_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS content_materials (id INTEGER PRIMARY KEY, root TEXT NOT NULL, title TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', image_url TEXT NOT NULL DEFAULT '', video_url TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE INDEX IF NOT EXISTS content_materials_root_updated ON content_materials(root, updated_at DESC, id DESC);
         DROP INDEX IF EXISTS content_materials_root;
@@ -1207,6 +1208,159 @@ pub fn social_platform_delete(app: tauri::AppHandle, id: i64) -> Result<Option<S
     {
         return Err("平台不存在".into());
     }
+    Ok(crate::backup_database(&app, &conn, false, false).err())
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CustomArticleStyle {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub config: serde_json::Value,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+#[derive(Serialize)]
+pub struct StyleSaveResult {
+    pub style: CustomArticleStyle,
+    pub backup_warning: Option<String>,
+}
+
+static STYLE_ID_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn load_article_styles(conn: &Connection) -> Result<Vec<CustomArticleStyle>, String> {
+    init(conn)?;
+    let mut stmt = conn
+        .prepare("SELECT id,name,description,config,updated_at FROM article_styles ORDER BY updated_at DESC, id ASC")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut styles = Vec::new();
+    for row in rows {
+        let (id, name, description, raw_config, updated_at) = row.map_err(|e| e.to_string())?;
+        let config = serde_json::from_str(&raw_config)
+            .map_err(|e| format!("文章风格读取失败：{e}"))?;
+        styles.push(CustomArticleStyle {
+            id,
+            name,
+            description,
+            config,
+            updated_at,
+        });
+    }
+    Ok(styles)
+}
+
+fn save_article_style(
+    conn: &Connection,
+    item: &CustomArticleStyle,
+) -> Result<CustomArticleStyle, String> {
+    init(conn)?;
+    let name = item.name.trim();
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err("请输入有效的风格名称".into());
+    }
+    let description = item.description.trim();
+    if description.chars().count() > 160 {
+        return Err("风格简介过长".into());
+    }
+    if !item.config.is_object() {
+        return Err("风格配置格式无效".into());
+    }
+    let config_json = serde_json::to_string(&item.config).map_err(|e| e.to_string())?;
+    if config_json.len() > 20_000 {
+        return Err("风格配置过长".into());
+    }
+    let id = if item.id.trim().is_empty() {
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let seq = STYLE_ID_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("custom-{millis}-{seq}")
+    } else {
+        let trimmed = item.id.trim();
+        if !trimmed.starts_with("custom-")
+            || trimmed.len() > 64
+            || !trimmed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err("风格标识无效".into());
+        }
+        trimmed.to_string()
+    };
+    let updated_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    conn.execute(
+        "INSERT INTO article_styles(id,name,description,config,updated_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, config=excluded.config, updated_at=excluded.updated_at",
+        params![id, name, description, config_json, updated_at],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(CustomArticleStyle {
+        id,
+        name: name.to_string(),
+        description: description.to_string(),
+        config: item.config.clone(),
+        updated_at,
+    })
+}
+
+fn remove_article_style(conn: &Connection, id: &str) -> Result<(), String> {
+    init(conn)?;
+    if conn
+        .execute("DELETE FROM article_styles WHERE id=?1", [id])
+        .map_err(|e| e.to_string())?
+        == 0
+    {
+        return Err("风格不存在".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn article_style_list(app: tauri::AppHandle) -> Result<Vec<CustomArticleStyle>, String> {
+    let conn = crate::database(&app)?;
+    load_article_styles(&conn)
+}
+
+#[tauri::command]
+pub fn article_style_save(
+    app: tauri::AppHandle,
+    item: CustomArticleStyle,
+) -> Result<StyleSaveResult, String> {
+    let conn = crate::database(&app)?;
+    let style = save_article_style(&conn, &item)?;
+    Ok(StyleSaveResult {
+        style,
+        backup_warning: crate::backup_database(&app, &conn, true, false).err(),
+    })
+}
+
+#[tauri::command]
+pub fn article_style_delete(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Option<String>, String> {
+    let conn = crate::database(&app)?;
+    init(&conn)?;
+    crate::backup_database(&app, &conn, false, true)
+        .map_err(|e| format!("无法创建删除前备份，未删除：{e}"))?;
+    remove_article_style(&conn, &id)?;
     Ok(crate::backup_database(&app, &conn, false, false).err())
 }
 
@@ -2711,5 +2865,61 @@ mod tests {
             .material_ids
             .is_empty());
         delete(&db, "/one", "article", aid).unwrap();
+    }
+
+    #[test]
+    fn custom_article_styles_validate_roundtrip_and_delete() {
+        let db = Connection::open_in_memory().unwrap();
+        let invalid_name = CustomArticleStyle {
+            id: String::new(),
+            name: "   ".into(),
+            description: String::new(),
+            config: serde_json::json!({ "backgroundColor": "#ffffff" }),
+            updated_at: 0,
+        };
+        assert!(save_article_style(&db, &invalid_name).is_err());
+
+        let invalid_id = CustomArticleStyle {
+            id: "default".into(),
+            name: "非法标识".into(),
+            description: String::new(),
+            config: serde_json::json!({ "backgroundColor": "#ffffff" }),
+            updated_at: 0,
+        };
+        assert!(save_article_style(&db, &invalid_id).is_err());
+
+        let created = save_article_style(
+            &db,
+            &CustomArticleStyle {
+                id: String::new(),
+                name: "我的暖色".into(),
+                description: "测试简介".into(),
+                config: serde_json::json!({ "backgroundColor": "#faf9f7", "accentColor": "#c15f3c" }),
+                updated_at: 0,
+            },
+        )
+        .unwrap();
+        assert!(created.id.starts_with("custom-"));
+
+        let updated = save_article_style(
+            &db,
+            &CustomArticleStyle {
+                id: created.id.clone(),
+                name: "我的暖色 V2".into(),
+                description: "更新后".into(),
+                config: serde_json::json!({ "backgroundColor": "#ffffff", "accentColor": "#0071e3" }),
+                updated_at: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.id, created.id);
+        let list = load_article_styles(&db).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "我的暖色 V2");
+        assert_eq!(list[0].config["accentColor"], "#0071e3");
+
+        remove_article_style(&db, &created.id).unwrap();
+        assert!(load_article_styles(&db).unwrap().is_empty());
+        assert!(remove_article_style(&db, &created.id).is_err());
     }
 }
