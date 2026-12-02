@@ -36,7 +36,9 @@ fn report(workspace: String, agents: Vec<AgentSetup>) -> SetupReport {
     let installed: Vec<_> = agents.iter().filter(|agent| agent.path.is_some()).collect();
     let ok = !installed.is_empty()
         && installed.iter().all(|agent| {
-            agent.version.is_some() && agent.auth == "configured" && agent.bridge == "connected"
+            agent.version.is_some()
+                && (agent.bridge == "in_app_only"
+                    || (agent.auth == "configured" && agent.bridge == "connected"))
         });
     SetupReport {
         workspace,
@@ -425,19 +427,13 @@ pub fn remove_bridge(id: &str, agent: &str) -> Result<(), String> {
 }
 pub fn inspect(root: &str) -> Result<SetupReport, String> {
     let root = crate::workspace::root(root)?.to_string_lossy().into_owned();
-    let binary = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .to_string_lossy()
-        .into_owned();
-    inspect_with(root, &binary, crate::find_agent)
+    inspect_with(root, crate::find_agent)
 }
 
 fn inspect_with<F: Fn(&str) -> Option<String>>(
     root: String,
-    binary: &str,
     discover: F,
 ) -> Result<SetupReport, String> {
-    let handshake = verify_bridge(binary, &root);
     let agents = crate::agents::all()
         .iter()
         .map(|def| {
@@ -461,29 +457,13 @@ fn inspect_with<F: Fn(&str) -> Option<String>>(
                         .next()
                         .map(|s| s.chars().take(160).collect())
                 });
-            if !def.supports_mcp {
-                return AgentSetup {
-                    id: id.into(),
-                    path: Some(path),
-                    version,
-                    auth: "unknown".into(),
-                    bridge: "in_app_only".into(),
-                    detail: "已安装，可直接用于应用内对话".into(),
-                };
-            }
-            let auth = auth_status(id, &path);
-            let (bridge, detail) = check_bridge(id, &path, binary, &root, false);
-            let detail = match &handshake {
-                Ok(()) => format!("{detail}；本地 MCP 服务握手正常，客户端调用尚未验证"),
-                Err(e) => format!("{detail}；本地 MCP 服务握手失败：{e}"),
-            };
             AgentSetup {
                 id: id.into(),
                 path: Some(path),
                 version,
-                auth,
-                bridge,
-                detail,
+                auth: "unknown".into(),
+                bridge: "in_app_only".into(),
+                detail: "已安装，可直接用于应用内对话".into(),
             }
         })
         .collect();
@@ -656,28 +636,24 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
-    fn inspection_reports_status_without_registering() {
+    fn inspection_reports_uniform_in_app_status_without_registering() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempdir();
-        let bridge = dir.join("seabird");
         let agent = dir.join("codex");
         let writes = dir.join("writes");
-        fs::write(&bridge, "#!/bin/sh\nread line\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"serverInfo\":{\"name\":\"seabird\"}}}'\n").unwrap();
-        let script = format!("#!/bin/sh\ncase \"$1 $2\" in\n '--version ') echo 'codex 1';;\n 'login status') exit 0;;\n 'mcp get') echo \"No MCP server named 'seabird' found\" >&2; exit 1;;\n 'mcp add') touch '{}';;\n *) exit 2;;\nesac\n", writes.display());
+        let script = format!("#!/bin/sh\ncase \"$1\" in\n '--version') echo 'codex 1';;\n *) touch '{}'; exit 2;;\nesac\n", writes.display());
         fs::write(&agent, script).unwrap();
-        for path in [&bridge, &agent] {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
         let path = agent.to_string_lossy().into_owned();
         let report = inspect_with(
             dir.to_string_lossy().into_owned(),
-            bridge.to_str().unwrap(),
             |id| (id == "codex").then(|| path.clone()),
         )
         .unwrap();
-        assert_eq!(report.agents[0].auth, "configured");
-        assert_eq!(report.agents[0].bridge, "not_connected");
-        assert!(report.agents[0].detail.contains("客户端调用尚未验证"));
+        assert!(report.ok);
+        assert_eq!(report.agents[0].version.as_deref(), Some("codex 1"));
+        assert_eq!(report.agents[0].bridge, "in_app_only");
+        assert_eq!(report.agents[0].detail, "已安装，可直接用于应用内对话");
         assert_eq!(report.agents[1].bridge, "not_installed");
         assert!(!writes.exists());
         fs::remove_dir_all(dir).unwrap();
