@@ -9,6 +9,7 @@ test('recognizes saved content despite database normalization and detects a late
   const saved = { ...article, versions: { a: article.versions.a, b: article.versions.b }, material_ids: [1, 2], updated_at: 'after' };
   assert.equal(isSavedArticle(submitted, saved, true), true);
   assert.equal(isSavedArticle(submitted, { ...saved, body: 'External edit' }, true), false);
+  assert.equal(isSavedArticle(submitted, { ...saved, style: 'claude-warm' }, true), false);
   assert.equal(isSavedArticle(submitted, { ...saved, cover: { path: '/image.png', name: 'image.png', kind: 'image' } }, true), false);
 });
 

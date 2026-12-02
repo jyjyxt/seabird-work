@@ -436,7 +436,7 @@ function App() {
       const suggestionKey = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
       const item = suggestion.kind === 'material'
         ? { id: 0, title: suggestion.title, note: suggestion.body, source: suggestion.source, url: suggestion.url, image_url: suggestion.image_url, video_url: suggestion.video_url, tags: suggestion.tags, media: [], updated_at: '' }
-        : { id: 0, title: suggestion.title, body: suggestion.body, tags: suggestion.tags, versions: {}, material_ids: [], cover: null, updated_at: '' };
+        : { id: 0, title: suggestion.title, body: suggestion.body, tags: suggestion.tags, versions: {}, material_ids: [], cover: null, style: '', updated_at: '' };
       const result = await invoke<{ id: number; backup_warning: string | null }>(suggestion.kind === 'material' ? 'content_save_material' : 'content_save_article', { root, item, expected: null, suggestionKey });
       updateConversation(conversation.id, c => ({ ...c, messages: (c.messages || []).map((message, index) => index === messageIndex && message.text === original.text ? { ...message, savedSuggestions: { ...message.savedSuggestions, [suggestionIndex]: { id: result.id, warning: result.backup_warning } } } : message) }));
       window.dispatchEvent(new CustomEvent('seabird-content-saved', { detail: { root } }));

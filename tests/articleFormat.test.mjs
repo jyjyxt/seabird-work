@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { articleHtml, articleMediaLink, articleImages } from '../src/articleFormat.ts';
+import { articleHtml, articleMediaLink, articleImages, styledArticleHtml } from '../src/articleFormat.ts';
+import { ARTICLE_STYLES, ARTICLE_STYLE_STORAGE_KEY, loadSavedArticleStyle, resolveArticleStyle, saveArticleStyle } from '../src/articleStyles.ts';
 
 test('finds article images in markdown while ignoring code and repeated sources', () => {
   const body = '![local](<file:///tmp/one%20image.png>)\n\n![remote][photo]\n\n![again][photo]\n\n`![code](ignored.png)`\n\n[photo]: https://example.com/photo.jpg';
@@ -21,4 +22,79 @@ test('rejects invalid or non-web media links', () => {
     assert.equal(articleMediaLink('image', url), null);
     assert.equal(articleMediaLink('video', url), null);
   }
+});
+
+test('renders self-contained inline-styled HTML for WeChat across styles', () => {
+  const body = [
+    '## 小节标题',
+    '',
+    '普通段落 **加粗** *斜体* ~~删除~~ `a < b` [链接](https://example.com)',
+    '',
+    '> 引用段落',
+    '',
+    '- [x] 已完成任务',
+    '- [ ] 待办任务',
+    '',
+    '```js',
+    'const ok = a < b && c > d;',
+    '```',
+    '',
+    '| 列A | 列B |',
+    '| :--- | ---: |',
+    '| 1 | 2 |',
+    '| 3 | 4 |',
+    '',
+    '![配图](https://example.com/a.png)',
+    '',
+    '---',
+    '',
+    '<script>alert(1)</script>',
+  ].join('\n');
+
+  const warm = styledArticleHtml('文章标题', body, 'claude-warm');
+  assert.match(warm, /^<section style="background-color: #faf9f7;/);
+  assert.match(warm, /<h1 style="[^"]*color: #c15f3c;/);
+  assert.match(warm, /<h2 style="[^"]*color: #c15f3c;/);
+  assert.match(warm, /<strong style="[^"]*color: #c15f3c;/);
+  assert.match(warm, /<blockquote style="[^"]*border-left: 4px solid #c15f3c;/);
+  assert.match(warm, /<blockquote[^>]*>\s*<p style="[^"]*color: #443c37;/);
+  assert.match(warm, /<code style="[^"]*background-color: #f2e8e2;[^"]*">a &lt; b<\/code>/);
+  assert.match(warm, /<pre style="[^"]*background-color: #2b2b2b;[^"]*"><code style="[^"]*background-color: transparent;[^"]*">const ok = a &lt; b &amp;&amp; c &gt; d;<\/code><\/pre>/);
+  assert.match(warm, /☑/);
+  assert.match(warm, /☐/);
+  assert.doesNotMatch(warm, /<input\b/);
+  assert.match(warm, /<th style="[^"]*text-align: right;/);
+  assert.match(warm, /<td style="[^"]*background-color: #fdfcfb;/);
+  assert.match(warm, /<img src="https:\/\/example\.com\/a\.png" alt="配图" style="[^"]*max-width: 100%;/);
+  assert.match(warm, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(warm, /<script>/);
+  assert.doesNotMatch(warm, /\bclass="/);
+  assert.doesNotMatch(warm, /var\(--/);
+  assert.doesNotMatch(warm, /&#39;/);
+
+  const dark = styledArticleHtml('文章标题', '正文', 'apple-dark');
+  assert.match(dark, /^<section style="background-color: #1d1d1f;/);
+  assert.match(dark, /color: #e5e5e7;/);
+});
+
+test('resolves and persists article style preferences safely', t => {
+  assert.equal(resolveArticleStyle('unknown').id, 'default');
+  assert.equal(resolveArticleStyle('tech').id, 'tech');
+  assert.ok(ARTICLE_STYLES.length >= 6);
+
+  const store = new Map();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: {
+      getItem: key => store.get(key) ?? null,
+      setItem: (key, value) => { store.set(key, String(value)); },
+    },
+    configurable: true,
+  });
+  t.after(() => original ? Object.defineProperty(globalThis, 'localStorage', original) : delete globalThis.localStorage);
+
+  assert.equal(loadSavedArticleStyle(), 'default');
+  saveArticleStyle('wechat-elegant');
+  assert.equal(store.get(ARTICLE_STYLE_STORAGE_KEY), 'wechat-elegant');
+  assert.equal(loadSavedArticleStyle(), 'wechat-elegant');
 });

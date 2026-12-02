@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { resolveLanguage, translateText, translateBackend } from '../src/i18nCore.ts';
+import { ARTICLE_STYLES } from '../src/articleStyles.ts';
 
 const catalog = JSON.parse(readFileSync(new URL('../src/translations/en.json', import.meta.url), 'utf8'));
 const backend = JSON.parse(readFileSync(new URL('../src/translations/backend-en.json', import.meta.url), 'utf8'));
@@ -30,7 +31,7 @@ test('translates known backend messages but preserves unknown details', () => {
 });
 
 test('all static UI translation keys exist and retain their placeholders', () => {
-  const files = ['AgentPicker.tsx', 'ArticleEditor.tsx', 'ContentWorkspace.tsx', 'PublicationCalendar.tsx', 'SocialPlatforms.tsx', 'main.tsx'];
+  const files = ['AgentPicker.tsx', 'ArticleEditor.tsx', 'ArticleStyleDialog.tsx', 'ContentWorkspace.tsx', 'PublicationCalendar.tsx', 'SocialPlatforms.tsx', 'main.tsx'];
   const keys = new Set();
   for (const file of files) {
     const source = ts.createSourceFile(file, readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -39,6 +40,10 @@ test('all static UI translation keys exist and retain their placeholders', () =>
       ts.forEachChild(node, visit);
     };
     visit(source);
+  }
+  for (const style of ARTICLE_STYLES) {
+    keys.add(style.name);
+    keys.add(style.description);
   }
   const placeholders = text => [...new Set(text.match(/\{\d+\}/g) || [])].sort();
   for (const key of keys) {

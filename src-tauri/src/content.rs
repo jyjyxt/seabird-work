@@ -89,6 +89,8 @@ pub struct Article {
     pub material_ids: Vec<i64>,
     #[serde(default)]
     pub cover: Option<MediaFile>,
+    #[serde(default)]
+    pub style: String,
     pub updated_at: String,
 }
 #[derive(Serialize)]
@@ -126,7 +128,7 @@ fn init(conn: &Connection) -> Result<(), String> {
         CREATE INDEX IF NOT EXISTS content_materials_root_updated ON content_materials(root, updated_at DESC, id DESC);
         DROP INDEX IF EXISTS content_materials_root;
         CREATE TABLE IF NOT EXISTS content_material_media (material_id INTEGER NOT NULL REFERENCES content_materials(id) ON DELETE CASCADE, path TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(material_id,path));
-        CREATE TABLE IF NOT EXISTS content_articles (id INTEGER PRIMARY KEY, root TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', versions TEXT NOT NULL DEFAULT '{}', tags TEXT NOT NULL DEFAULT '', cover TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS content_articles (id INTEGER PRIMARY KEY, root TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', versions TEXT NOT NULL DEFAULT '{}', tags TEXT NOT NULL DEFAULT '', cover TEXT NOT NULL DEFAULT '', style TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE INDEX IF NOT EXISTS content_articles_root_updated ON content_articles(root, updated_at DESC, id DESC);
         DROP INDEX IF EXISTS content_articles_root;
         CREATE TABLE IF NOT EXISTS content_article_materials (article_id INTEGER NOT NULL REFERENCES content_articles(id) ON DELETE CASCADE, material_id INTEGER NOT NULL REFERENCES content_materials(id) ON DELETE CASCADE, PRIMARY KEY(article_id, material_id));
@@ -169,6 +171,11 @@ fn init(conn: &Connection) -> Result<(), String> {
                 "cover",
                 "ALTER TABLE content_articles ADD COLUMN cover TEXT NOT NULL DEFAULT ''",
                 "文章封面迁移失败",
+            ),
+            (
+                "style",
+                "ALTER TABLE content_articles ADD COLUMN style TEXT NOT NULL DEFAULT ''",
+                "文章排版风格迁移失败",
             ),
         ],
     )?;
@@ -430,9 +437,9 @@ fn load_materials(conn: &Connection, root: &str, id: Option<i64>) -> Result<Vec<
 
 fn load_articles(conn: &Connection, root: &str, id: Option<i64>) -> Result<Vec<Article>, String> {
     let sql = if id.is_some() {
-        "SELECT id,title,body,versions,tags,updated_at,cover FROM content_articles WHERE root=?1 AND id=?2"
+        "SELECT id,title,body,versions,tags,updated_at,cover,style FROM content_articles WHERE root=?1 AND id=?2"
     } else {
-        "SELECT id,title,body,versions,tags,updated_at,cover FROM content_articles WHERE root=?1 ORDER BY updated_at DESC,id DESC"
+        "SELECT id,title,body,versions,tags,updated_at,cover,style FROM content_articles WHERE root=?1 ORDER BY updated_at DESC,id DESC"
     };
     let parameters: Vec<&dyn rusqlite::ToSql> = match &id {
         Some(id) => vec![&root, id],
@@ -460,6 +467,7 @@ fn load_articles(conn: &Connection, root: &str, id: Option<i64>) -> Result<Vec<A
             } else {
                 Some(serde_json::from_str(&cover).map_err(|e| format!("文章封面读取失败：{e}"))?)
             },
+            style: row.get(7).map_err(|e| e.to_string())?,
             updated_at: row.get(5).map_err(|e| e.to_string())?,
         };
         positions.insert(article.id, articles.len());
@@ -636,6 +644,7 @@ fn save_article_with_key(
         || item.body.len() > 2_000_000
         || versions.len() > 4_000_000
         || item.tags.len() > 10000
+        || item.style.len() > 64
     {
         return Err("文章内容过长".into());
     }
@@ -669,13 +678,13 @@ fn save_article_with_key(
     };
     let id = if item.id == 0 {
         tx.execute(
-            "INSERT INTO content_articles(root,title,body,versions,tags,cover) VALUES (?1,?2,?3,?4,?5,?6)",
-            params![root, item.title.trim(), item.body, versions, item.tags, cover],
+            "INSERT INTO content_articles(root,title,body,versions,tags,cover,style) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![root, item.title.trim(), item.body, versions, item.tags, cover, item.style.trim()],
         )
         .map_err(|e| e.to_string())?;
         tx.last_insert_rowid()
     } else {
-        let n=tx.execute("UPDATE content_articles SET title=?1,body=?2,versions=?3,tags=?4,cover=?5,updated_at=CURRENT_TIMESTAMP WHERE id=?6 AND root=?7",params![item.title.trim(),item.body,versions,item.tags,cover,item.id,root]).map_err(|e|e.to_string())?;
+        let n=tx.execute("UPDATE content_articles SET title=?1,body=?2,versions=?3,tags=?4,cover=?5,style=?6,updated_at=CURRENT_TIMESTAMP WHERE id=?7 AND root=?8",params![item.title.trim(),item.body,versions,item.tags,cover,item.style.trim(),item.id,root]).map_err(|e|e.to_string())?;
         if n == 0 {
             return Err("文章不存在或不属于当前工作目录".into());
         }
@@ -2009,6 +2018,7 @@ mod tests {
             versions: BTreeMap::new(),
             material_ids: vec![],
             cover: None,
+            style: String::new(),
             updated_at: String::new(),
         };
         article.id = save_article(&mut db, "/one", &article).unwrap();
@@ -2073,6 +2083,7 @@ mod tests {
             versions: BTreeMap::new(),
             material_ids: vec![],
             cover: None,
+            style: String::new(),
             updated_at: String::new(),
         };
         let first = save_material_with_key(&mut db, "/one", &material, None, Some(&key)).unwrap();
@@ -2220,6 +2231,7 @@ mod tests {
             versions: BTreeMap::new(),
             material_ids: vec![id],
             cover: None,
+            style: String::new(),
             updated_at: String::new(),
         };
         let article_id = save_article(&mut db, "/one", &article).unwrap();
@@ -2309,6 +2321,7 @@ mod tests {
             versions: BTreeMap::new(),
             material_ids: vec![second, first],
             cover: None,
+            style: String::new(),
             updated_at: String::new(),
         };
         save_article(&mut db, "/one", &article).unwrap();
@@ -2682,12 +2695,14 @@ mod tests {
             versions,
             material_ids: vec![mid],
             cover: None,
+            style: "claude-warm".into(),
             updated_at: String::new(),
         };
         let aid = save_article(&mut db, "/one", &a).unwrap();
         let data = load(&db, "/one").unwrap();
         assert_eq!(data.articles[0].material_ids, vec![mid]);
         assert_eq!(data.articles[0].versions["x"].body, "正文");
+        assert_eq!(data.articles[0].style, "claude-warm");
         assert!(load(&db, "/two").unwrap().materials.is_empty());
         assert!(save_article(&mut db, "/two", &a).is_err());
         assert!(load(&db, "/two").unwrap().articles.is_empty());

@@ -136,6 +136,7 @@
     "文章平台版本读取失败：": "Couldn't read article versions: ",
     "文章标签迁移失败：": "Article tag migration failed: ",
     "文章封面迁移失败：": "Article cover migration failed: ",
+    "文章排版风格迁移失败：": "Article style migration failed: ",
     "文章封面读取失败：": "Could not read article cover: ",
     "平台类型读取失败：": "Couldn't read platform types: ",
     "无法停止任务：": "Couldn't stop task: ",
