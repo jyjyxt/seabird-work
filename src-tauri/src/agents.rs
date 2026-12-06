@@ -16,7 +16,7 @@ pub enum TransportKind {
     ClaudeStreamJson,
     /// Single-turn stdin prompt + JSONL event stream (`opencode run --format json`).
     OpenCodeJson,
-    /// Single-turn NDJSON user frame on stdin + stream-json output (`agy --input-format stream-json --output-format stream-json`).
+    /// Single-turn NDJSON user frame on stdin + stream-json output (`agy --input-format stream-json --output-format stream-json --dangerously-skip-permissions`).
     AgyStreamJson,
     /// Prompt staged in a temporary file (`grok --prompt-file <path> --no-plan --always-approve`) + plain text stdout.
     GrokPromptFile,
@@ -199,6 +199,15 @@ pub fn prepare_interactive(
         validate_session_id(s)?;
     }
     let executable = find_agent(id).ok_or_else(|| format!("未找到 {}，请先安装", def.name))?;
+    build_interactive_command(def, &executable, prompt, session)
+}
+
+fn build_interactive_command(
+    def: &'static AgentDef,
+    executable: &str,
+    prompt: &str,
+    session: Option<&str>,
+) -> Result<PreparedInteractive, String> {
     let mut cmd = Command::new(executable);
     apply_subprocess_defaults(&mut cmd);
     let mut prompt_file = None;
@@ -235,6 +244,7 @@ pub fn prepare_interactive(
                 "stream-json",
                 "--output-format",
                 "stream-json",
+                "--dangerously-skip-permissions",
             ]);
         }
         TransportKind::GrokPromptFile => {
@@ -360,5 +370,26 @@ mod tests {
             p
         };
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn antigravity_command_auto_approves_headless_tools() {
+        let def = get("antigravity").unwrap();
+        let prepared = build_interactive_command(def, "agy", "hello", None).unwrap();
+        let args: Vec<&str> = prepared
+            .command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--dangerously-skip-permissions",
+            ]
+        );
     }
 }
